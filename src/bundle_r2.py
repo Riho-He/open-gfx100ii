@@ -15,6 +15,7 @@ Coexistence architecture inside Section 4 RX cave `[0x016F5368, 0x016F6000)` (3,
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import struct
@@ -23,7 +24,7 @@ import tempfile
 import zipfile
 import zlib
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from . import oversampled_4k as os4k
 from .aarch64 import (
@@ -44,12 +45,19 @@ from .aarch64 import (
     enc_ubfiz_x,
     validate_cave_instructions,
 )
+from .fast_waveform.builder import (
+    CAVE_ADDR as FW_CAVE_ADDR,
+    DEFAULT_WAVE_MS as FW_DEFAULT_MS,
+    WAVE_SITE_ADDR as FW_WAVE_SITE_ADDR,
+    build_fast_waveform_tail,
+)
 from .firmware_dat import FirmwareImage, sha256_file
 from .opengate_24p import build_opengate_24p
 from .shutter_180.builder import STATE_VA as SHUTTER_STATE_VA
 from .shutter_180.builder import build_shutter_180
 
 OS4K_CAVE_BASE = 0x016F5C00
+OS4K_APPLY_RET_SITE = OS4K_CAVE_BASE + 0x28  # `ret` at end of `os4k_apply`
 OG_TRAMPOLINE_IC_SITE = 0x016F5434
 OG_AF5_BNE_SITE = 0x016F5394
 OG_AF4_BNE_SITE = 0x016F53C4
@@ -292,6 +300,109 @@ def build_r2_video_trio(
     return all_words, os4k_sec5_pairs, meta
 
 
+def build_r3_video_quartet(
+    gfx: FirmwareImage,
+    et: FirmwareImage,
+    version: str = "2.50",
+    wave_ms: int = FW_DEFAULT_MS,
+) -> Tuple[List[dict], List[Tuple[int, int, str]], dict]:
+    """Synthesize the merged R3 4-in-1 Video Quartet manifest (R2 Video Trio + 30 fps Fast Waveform).
+
+    Chains `os4k_apply`'s final `ret` (`0x016F5C28`) via a single tail-branch `b #0x16f5f00` into
+    `fast-waveform`'s 40-word tail installer at `[0x016F5F00, 0x016F5FA0)`. Keeps 867/868 words of
+    R2 bit-identical, preserves `w19` (`load_section5` return status) and the 32-byte Section 5
+    Waveform fingerprint guard, and leaves 552 B of Section 4 cave RAM free.
+    """
+    if version != "2.50":
+        raise ValueError(
+            f"The merged R3 Video Quartet targets GFX100 II v2.50 (requested v{version}). "
+            "For v2.51, build `fast-waveform`, `oversampled-4k`, or `shutter-180` individually."
+        )
+
+    r2_words, os4k_sec5_pairs, r2_meta = build_r2_video_trio(gfx, et, version=version)
+    fw_words, fw_meta = build_fast_waveform_tail(gfx, version=version, wave_ms=wave_ms)
+
+    word_map: Dict[int, Tuple[int, int]] = {
+        int(w["address"]): (int(w["old"]), int(w["new"])) for w in r2_words
+    }
+
+    # Verify zero Section 5 overlap between R2 (`og-24p` + `os4k`) and `fast-waveform`
+    sec5_addrs = {addr for addr, _val, _desc in os4k_sec5_pairs}
+    t = 0x016F5450
+    while t in word_map:
+        sec5_addrs.add(word_map[t][1])
+        t += 8
+    assert FW_WAVE_SITE_ADDR not in sec5_addrs, f"sec5 overlap @ {FW_WAVE_SITE_ADDR:#x}"
+
+    # Verify the single surgical tail-branch chain at `os4k_apply` epilogue (`0x016F5C28`)
+    ret_old, ret_new = word_map[OS4K_APPLY_RET_SITE]
+    assert ret_old == 0 and disasm_one(OS4K_APPLY_RET_SITE, ret_new) == "ret"
+    tail_branch = enc_b(OS4K_APPLY_RET_SITE, FW_CAVE_ADDR)
+    assert disasm_one(OS4K_APPLY_RET_SITE, tail_branch) == f"b #{FW_CAVE_ADDR:#x}"
+    word_map[OS4K_APPLY_RET_SITE] = (0, tail_branch)
+
+    # Append 40-word tail-chained Fast Waveform block into `[0x016F5F00, 0x016F5FA0)` (strictly disjoint)
+    for w in fw_words:
+        a, o, n = int(w["address"]), int(w["old"]), int(w["new"])
+        assert a not in word_map, f"fast-waveform overlaps R2 @ {a:#x}"
+        assert o == 0 and gfx.unpack("<I", a)[0] == 0, f"non-zero cave @ {a:#x}"
+        word_map[a] = (o, n)
+
+    # Non-regression guard: 867/868 R2 words MUST stay bit-identical
+    r2_ref = {int(w["address"]): int(w["new"]) for w in r2_words}
+    changed_r2 = {a for a, n in r2_ref.items() if word_map[a][1] != n}
+    assert changed_r2 == {OS4K_APPLY_RET_SITE}, f"unexpected R2 mutation: {[hex(a) for a in changed_r2]}"
+    assert SHUTTER_STATE_VA not in word_map
+
+    all_words = [{"address": a, "old": o, "new": n} for a, (o, n) in sorted(word_map.items())]
+    for w in all_words:
+        assert w["address"] % 4 == 0 and SEC4_INIT_LO <= w["address"] < SEC4_INIT_HI
+
+    r2_cave_end = int(r2_meta["os4k_cave_end"], 16)
+    fw_cave_end = int(fw_meta["cave_end"], 16)
+    assert r2_cave_end <= FW_CAVE_ADDR and fw_cave_end <= CAVE_END
+
+    sec5_all = [
+        *os4k_sec5_pairs,
+        (FW_WAVE_SITE_ADDR, int(fw_meta["sec5_branch_word"], 16), f"fast_waveform_{wave_ms}ms"),
+    ]
+    meta = {
+        "version": version,
+        "total_words": len(all_words),
+        "r2_words": len(r2_words),
+        "r2_chained_words": 1,
+        "fast_waveform_words": len(fw_words),
+        "wave_ms": wave_ms,
+        "nominal_max_fps": fw_meta["nominal_max_fps"],
+        "wave_limit_va": fw_meta["wave_limit_va"],
+        "fw_cave_start": fw_meta["cave_start"],
+        "fw_cave_end": fw_meta["cave_end"],
+        "cave_free_bytes": (FW_CAVE_ADDR - r2_cave_end) + (CAVE_END - fw_cave_end),
+    }
+    return all_words, sec5_all, meta
+
+
+def derive_slot2_recipe(base_recipe: Path, gfx: FirmwareImage, version: str) -> bytes:
+    """Return a Slot 2 boot recipe JSON matching `version` (deriving v2.51 Section 4 hashes cleanly)."""
+    raw = base_recipe.read_bytes()
+    if version == "2.50":
+        return raw
+    if version != "2.51":
+        raise ValueError(f"Unsupported firmware version for Slot 2 boot recipe: {version}")
+
+    data = json.loads(raw.decode("utf-8"))
+    stream00 = next(st for st in gfx.spec.streams if st.name == "stream_00")
+    data["firmware_id"] = "gfx100ii-" + version.replace(".", "")
+    data["source_sha256"] = gfx.spec.expected_sha256
+    section4 = next(r["source"] for r in data["plan"]["regions"] if r["name"] == "section4")
+    section4["sha256"] = stream00.expected_sha256
+    prefix_size = int(section4["initialized_prefix"]["size"])
+    if SEC4_INIT_LO + prefix_size != SEC4_INIT_HI:
+        raise ValueError("Unexpected Section 4 initialized_prefix size in Slot 2 recipe")
+    section4["initialized_prefix"]["sha256"] = hashlib.sha256(gfx.read(SEC4_INIT_LO, prefix_size)).hexdigest()
+    return (json.dumps(data, indent=2) + "\n").encode("utf-8")
+
+
 def package_slot2_sd_card(
     packager: Path,
     recipe: Path,
@@ -299,11 +410,12 @@ def package_slot2_sd_card(
     patch_json: Path,
     out_dir: Path,
     zip_name: str | None = None,
+    recipe_bytes: Optional[bytes] = None,
 ) -> dict:
     """Invoke external `fujimod` SD packager and perform byte-exact `ffboot.bin` / `marble_init.bin` audit."""
     if not packager.is_file():
         raise FileNotFoundError(f"Packager binary not found: {packager}")
-    if not recipe.is_file():
+    if recipe_bytes is None and not recipe.is_file():
         raise FileNotFoundError(f"Boot recipe not found: {recipe}")
     if not carrier_dat.is_file():
         raise FileNotFoundError(f"Official .DAT not found: {carrier_dat}")
@@ -315,9 +427,13 @@ def package_slot2_sd_card(
 
     with tempfile.TemporaryDirectory(prefix=".slot2-audit-", dir=out_dir.parent) as tmp:
         work = Path(tmp)
+        effective_recipe = recipe
+        if recipe_bytes is not None:
+            effective_recipe = work / "slot2_recipe.json"
+            effective_recipe.write_bytes(recipe_bytes)
         stock_dir = work / "stock"
         built_dir = work / "built"
-        base_cmd = [str(packager), "sd-boot-v1-startup", str(recipe), str(carrier_dat)]
+        base_cmd = [str(packager), "sd-boot-v1-startup", str(effective_recipe), str(carrier_dat)]
 
         for inv in ([*base_cmd, str(stock_dir)], [*base_cmd, str(built_dir), "--ram-patches", str(patch_json)]):
             proc = subprocess.run(inv, capture_output=True, text=True)

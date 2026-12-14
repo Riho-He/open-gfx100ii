@@ -119,6 +119,26 @@ class TestMethod4LZSS(unittest.TestCase):
             decode_method4_stream(bad, inverted=True)
 
 
+class TestFastWaveform(unittest.TestCase):
+    def test_assemble_wave_s_30ms(self) -> None:
+        from src.fast_waveform.builder import CAVE_ADDR, WAVE_SITE_ADDR, assemble_wave_s
+
+        for ver in ("2.50", "2.51"):
+            code, branch, limit_va = assemble_wave_s(version=ver, wave_ms=30, tail_install=False)
+            self.assertEqual(len(code), 176)
+            self.assertEqual(limit_va, CAVE_ADDR + 0x70)
+            self.assertEqual(decode_b_target(WAVE_SITE_ADDR, branch), limit_va)
+            # Confirm exact 30 ms (`#0x1e`) clamp instructions at cave + 0x70..0x80
+            clamp_words = struct.unpack_from("<4I", code, 0x70)
+            self.assertEqual(clamp_words, (0x12003C01, 0x7100783F, 0x54000049, 0x528003C1))
+
+            tail_code, tail_branch, tail_limit_va = assemble_wave_s(version=ver, wave_ms=30, tail_install=True)
+            self.assertEqual(len(tail_code), 160)
+            self.assertEqual(tail_limit_va, CAVE_ADDR + 0x60)
+            self.assertEqual(decode_b_target(WAVE_SITE_ADDR, tail_branch), tail_limit_va)
+            self.assertEqual(struct.unpack_from("<4I", tail_code, 0x60), clamp_words)
+
+
 class TestReleaseAudit(unittest.TestCase):
     def test_release_tree_is_clean(self) -> None:
         findings = audit_repository(ROOT)
@@ -141,8 +161,44 @@ class TestOptionalEndToEndBuild(unittest.TestCase):
                     ["--target", "all", "--fw-version", "2.50", "--firmware-dir", str(fw_dir), "--out-dir", str(out_dir)]
                 )
             )
-            self.assertEqual(set(receipt_250["manifests"].keys()), {"opengate-24p", "oversampled-4k", "shutter-180", "r2"})
+            self.assertEqual(
+                set(receipt_250["manifests"].keys()),
+                {"opengate-24p", "oversampled-4k", "shutter-180", "fast-waveform", "r2", "r3"},
+            )
             self.assertEqual(receipt_250["manifests"]["r2"]["total_words"], 868)
+            self.assertEqual(receipt_250["manifests"]["r3"]["total_words"], 908)
+            self.assertEqual(receipt_250["manifests"]["r3"]["wave_ms"], 30)
+            self.assertEqual(receipt_250["manifests"]["fast-waveform"]["words"], 45)
+            self.assertEqual(receipt_250["manifests"]["fast-waveform"]["wave_ms"], 30)
+            self.assertEqual(
+                receipt_250["manifests"]["fast-waveform"]["sha256"],
+                "6911932bd6242a64bb56cfe91c78cf92d095a7dbda6e907861e525e83f6c975b",
+            )
+
+            if (fw_dir / "GFX100II_v2.51_GXUP0006.DAT").is_file():
+                receipt_251 = cli.run_build(
+                    cli.build_arg_parser().parse_args(
+                        [
+                            "--target",
+                            "all",
+                            "--fw-version",
+                            "2.51",
+                            "--firmware-dir",
+                            str(fw_dir),
+                            "--out-dir",
+                            str(out_dir / "v251"),
+                        ]
+                    )
+                )
+                self.assertEqual(
+                    set(receipt_251["manifests"].keys()),
+                    {"oversampled-4k", "shutter-180", "fast-waveform"},
+                )
+                self.assertEqual(receipt_251["manifests"]["fast-waveform"]["words"], 45)
+                self.assertEqual(
+                    receipt_251["manifests"]["fast-waveform"]["sha256"],
+                    "ec6170dd75b9bc3e853d18190f34e92e2a37f0473f90924c3174aadbb1ea8441",
+                )
 
 
 if __name__ == "__main__":

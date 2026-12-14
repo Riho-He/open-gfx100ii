@@ -77,6 +77,9 @@ REQUIRED_FILES = (
     "src/oversampled_4k.py",
     "src/shutter_180/follow.S",
     "src/shutter_180/builder.py",
+    "src/fast_waveform/__init__.py",
+    "src/fast_waveform/wave.S",
+    "src/fast_waveform/builder.py",
     "src/bundle_r2.py",
 )
 
