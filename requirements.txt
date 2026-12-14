@@ -1,0 +1,9 @@
+# Core build dependencies (pure-Python local patch synthesis & AArch64 verification)
+capstone>=5.0.0
+pyelftools>=0.30
+
+# Optional: offline CPU emulation verification (only needed if running custom Unicorn checks)
+# unicorn>=2.1.0
+#
+# System prerequisite for building `shutter-180` from `src/shutter_180/follow.S`:
+#   clang (with AArch64 assembler target support: `clang -target aarch64-none-elf`)

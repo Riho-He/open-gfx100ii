@@ -1,0 +1,149 @@
+"""Standalone unit & integration test suite for the GFX100 II Video Trio release package."""
+
+from __future__ import annotations
+
+import os
+import struct
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.release_audit import audit_repository  # noqa: E402
+from src.aarch64 import (  # noqa: E402
+    build_trampoline_words,
+    decode_b_target,
+    decode_bl_target,
+    disasm_one,
+    enc_adr,
+    enc_adrp,
+    enc_b,
+    enc_bcond,
+    enc_bl,
+    enc_cmp_w_imm,
+    enc_csel_w,
+    enc_ldr_w_uimm,
+    enc_mov_w,
+    enc_mov_x,
+    enc_movn_w,
+    enc_movz_w,
+    enc_nop,
+    enc_str_w_uimm,
+    enc_sub_w_imm,
+    enc_ubfiz_x,
+    find_range_overlaps,
+    validate_cave_instructions,
+)
+from src.firmware_dat import (  # noqa: E402
+    _INVERT_TABLE,
+    decode_method4_stream,
+    encode_method4_literal_stream,
+)
+
+
+class TestAArch64Helpers(unittest.TestCase):
+    def test_encoders_roundtrip_via_capstone(self) -> None:
+        checks = [
+            (0x016F5400, enc_nop(), "nop"),
+            (0x016F5400, enc_movz_w(20, 0x11), "mov w20, #0x11"),
+            (0x016F5400, enc_movn_w(0, -10), "mov w0, #-0xa"),
+            (0x016F5400, enc_mov_w(21, 5), "mov w21, w5"),
+            (0x016F5400, enc_mov_x(19, 1), "mov x19, x1"),
+            (0x016F5400, enc_sub_w_imm(1, 1, 1), "sub w1, w1, #1"),
+            (0x016F5400, enc_cmp_w_imm(21, 348), "cmp w21, #0x15c"),
+            (0x016F5400, enc_csel_w(20, 2, 20, 0), "csel w20, w2, w20, eq"),
+            (0x016F5400, enc_ldr_w_uimm(3, 2, 0x13C), "ldr w3, [x2, #0x13c]"),
+            (0x016F5400, enc_str_w_uimm(0, 19, 0x24), "str w0, [x19, #0x24]"),
+            (0x016F5400, enc_adr(0x016F5400, 0, 0x016F5450), "adr x0, #0x16f5450"),
+            (0x016F5400, enc_adrp(0x016F5400, 2, 0x0297C000), "adrp x2, #0x297c000"),
+            (0x016F5400, enc_ubfiz_x(21, 21, 4, 32), "ubfiz x21, x21, #4, #0x20"),
+            (0x016F5400, enc_b(0x016F5400, 0x015EA114), "b #0x15ea114"),
+            (0x016F5400, enc_bl(0x016F5400, 0x0158F288), "bl #0x158f288"),
+            (0x016F5400, enc_bcond(0x016F5400, 0x016F5420, 1), "b.ne #0x16f5420"),
+        ]
+        for pc, word, expected in checks:
+            self.assertEqual(disasm_one(pc, word), expected)
+        self.assertEqual(decode_b_target(0x016F5400, enc_b(0x016F5400, 0x015EA114)), 0x015EA114)
+        self.assertEqual(decode_bl_target(0x016F5400, enc_bl(0x016F5400, 0x0158F288)), 0x0158F288)
+
+    def test_trampoline_and_zero_fp_guard(self) -> None:
+        tramp = build_trampoline_words(0x016F5400, 0x0158F288, 0x016F5450)
+        self.assertEqual(len(tramp), 20)
+        blob = b"".join(struct.pack("<I", w) for w, _ in tramp)
+        self.assertEqual(validate_cave_instructions(0x016F5400, blob, require_no_fp=True), [])
+        for idx, (w, expected) in enumerate(tramp):
+            self.assertEqual(disasm_one(0x016F5400 + idx * 4, w), expected)
+
+        # Inject a scalar FP instruction (`fadd s0, s1, s2` = 0x1E222820) and ensure rejection
+        fp_blob = struct.pack("<I", 0x1E222820)
+        self.assertTrue(validate_cave_instructions(0x016F5400, fp_blob, require_no_fp=True))
+
+    def test_range_overlap_detection(self) -> None:
+        self.assertEqual(find_range_overlaps([(0x100, 0x110)], [(0x110, 0x120)]), [])
+        self.assertEqual(find_range_overlaps([(0x100, 0x120)], [(0x110, 0x130)]), [(0x110, 0x120)])
+
+
+class TestMethod4LZSS(unittest.TestCase):
+    def test_literal_roundtrip_inverted_and_plain(self) -> None:
+        payload = bytes(range(256)) * 3 + b"GFX100II-VIDEO-TRIO"
+        for inv in (True, False):
+            enc = encode_method4_literal_stream(payload, inverted=inv)
+            dec = decode_method4_stream(enc, inverted=inv)
+            self.assertEqual(dec, payload)
+
+    def test_backref_non_overlapping_rle_and_overlapping(self) -> None:
+        # Build a synthetic Method-4 stream exercising:
+        #   1) literal "ABCD" (4 B)
+        #   2) non-overlapping backref dist=4, len=4 -> "ABCDABCD"
+        #   3) RLE backref dist=1, len=5 -> "ABCDABCDDDDDD"
+        #   4) overlapping pattern dist=2, len=7 (repeating "CD" or "DD"? Let's append "XY" first!)
+        body = bytearray()
+        body.extend([4, *b"ABCD"])                       # "ABCD"
+        body.extend([0x80 | (4 >> 4), ((4 & 0xF) << 4) | 4])  # -> "ABCDABCD"
+        body.extend([0x80 | 0, (1 << 4) | 5])            # -> + "DDDDD"
+        body.extend([2, *b"XY"])                         # -> + "XY"
+        body.extend([0x80 | 0, (2 << 4) | 7])            # -> + "XYXYXYX" (overlapping dist=2 < len=7)
+
+        expected = b"ABCDABCDDDDDDXYXYXYXYX"
+        header = struct.pack("<5I", len(expected), 20 + len(body), 1, 0x4000, 4)
+        stream = (header + bytes(body)).translate(_INVERT_TABLE)
+        self.assertEqual(decode_method4_stream(stream, inverted=True), expected)
+
+    def test_invalid_method_rejected(self) -> None:
+        bad = struct.pack("<5I", 10, 20, 1, 0x4000, 9).translate(_INVERT_TABLE)
+        with self.assertRaises(ValueError):
+            decode_method4_stream(bad, inverted=True)
+
+
+class TestReleaseAudit(unittest.TestCase):
+    def test_release_tree_is_clean(self) -> None:
+        findings = audit_repository(ROOT)
+        self.assertEqual(findings, [], f"Release audit failed: {findings}")
+
+
+class TestOptionalEndToEndBuild(unittest.TestCase):
+    @unittest.skipUnless(
+        os.environ.get("GFX_FIRMWARE_DIR"),
+        "Set GFX_FIRMWARE_DIR=/path/to/official/DATs to run end-to-end local firmware synthesis test.",
+    )
+    def test_end_to_end_synthesis(self) -> None:
+        import build as cli
+
+        fw_dir = Path(os.environ["GFX_FIRMWARE_DIR"]).resolve()
+        with tempfile.TemporaryDirectory(prefix="gfx_trio_test_") as tmp:
+            out_dir = Path(tmp)
+            receipt_250 = cli.run_build(
+                cli.build_arg_parser().parse_args(
+                    ["--target", "all", "--fw-version", "2.50", "--firmware-dir", str(fw_dir), "--out-dir", str(out_dir)]
+                )
+            )
+            self.assertEqual(set(receipt_250["manifests"].keys()), {"opengate-24p", "oversampled-4k", "shutter-180", "r2"})
+            self.assertEqual(receipt_250["manifests"]["r2"]["total_words"], 868)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,636 @@
+"""Clean-room builder for GFX100 II v2.50 True Open Gate 4:3 (3840x2880 @ 23.98P / 24.00P).
+
+Rewires the `35mm 4.8K 3:2` menu slot (`movie_size = 15`, `movie_aspect = 1`) into true
+full-sensor 4:3 Open Gate (`3840x2880`, 23.98P & 24.00P at 0.000 ppm dual-HTS sensor timing,
+zero S1/AF-ON FOV jump, full PDAF, native Section 6 in-camera playback).
+
+ZERO copyrighted vendor data is stored in this repository: all reference sensor/ISP/PDAF
+configuration parameters are read dynamically at build time from the user's locally supplied
+official Fujifilm `GXUP0006.DAT` (GFX100 II v2.50) and `GXUP0009.DAT` (GFX ETERNA 55 v1.10).
+"""
+
+from __future__ import annotations
+
+import struct
+from typing import Dict, List, Tuple
+
+from .aarch64 import (
+    CAVE_END,
+    CAVE_PRE_START,
+    SEC4_INIT_HI,
+    SEC4_INIT_LO,
+    SEC5_INIT_HI,
+    SEC5_INIT_LO,
+    TRAMPOLINE_ADDR,
+    TRAMPOLINE_TABLE,
+    build_trampoline_words,
+    disasm_one,
+    enc_add_x_reg,
+    enc_adr,
+    enc_adrp,
+    enc_b,
+    enc_bcond,
+    enc_bl,
+    enc_cmp_w_imm,
+    enc_csel_w,
+    enc_ldr_w_uimm,
+    enc_mov_w,
+    enc_mov_x,
+    enc_movn_w,
+    enc_movz_w,
+    enc_movz_x,
+    enc_nop,
+    enc_str_w_uimm,
+    enc_sub_w_imm,
+    validate_cave_instructions,
+)
+from .firmware_dat import FirmwareImage
+
+SEC5_HOOK_ADDR = 0x015D71FC
+SEC5_LOADER_TARGET = 0x0158F288
+SEC6_HOOK_ADDR = 0x015D73AC
+SEC6_LOADER_TARGET = 0x0158F478
+
+# GFX100 II v2.50 Section 4 tables
+GEOMETRY_TABLE = 0x01B32450
+DIM_WIDTH_TABLE = 0x01C7A220
+DIM_HEIGHT_TABLE = 0x01C7A778
+CODEC_TABLE = 0x01C7E638
+
+# GFX100 II v2.50 Section 5 tables
+CCD_SENSOR_MODE_TBL = 0x03843070
+PROF_T1A = 0x03855D50
+PROF_T1B = 0x03856650
+PROF_T2 = 0x03856F50
+PROF_T3 = 0x03857A90
+PROF_AUX_U8 = 0x038580C0
+AF_REGION_TABLE = 0x03858108
+PROF_AUX_U32 = 0x038582C8
+MOVIE_CCD_PAIRS = 0x03869608
+TROW_AUX0 = 0x041912E0
+TROW_AUX1 = 0x04191508
+TROW_AUX2 = 0x04191730
+RATE_BANK_0 = 0x04195A80
+RATE_BANK_1 = 0x04196BC0
+CCD_TIMING_ROWS = 0x04197D00
+CCD_INDICES = 0x04199B88
+GFX_ISP_GEOM_TABLE = 0x04281668
+CCD_RECEIVER_MAP = 0x04282E68
+SPI_BANKS_BASE = 0x04287930
+
+# GFX ETERNA 55 v1.10 (GXUP0009) Section 5 reference offsets (read dynamically from user's .DAT)
+ET_PROF_T1A = 0x03AE9230
+ET_PROF_T1B = 0x03AE9B30
+ET_PROF_T2 = 0x03AEA430
+ET_PROF_T3 = 0x03AEAF70
+ET_TBL_5190 = 0x03AECD80
+ET_TBL_5330 = 0x03AECF30
+ET_TBL_54D0 = 0x03AED0E0
+ET_ISP_GEOM_TABLE = 0x04A5FEE0
+ET_SPI_BANKS_BASE = 0x04A66B58
+
+TARGET_SPI_BANK = 46  # offset 18860 <= 0x4B45, unused by all normal shooting modes
+TARGET_PROF = 60      # 0 stock CCDs reference profile 60
+
+
+def build_opengate_24p(
+    gfx: FirmwareImage,
+    et: FirmwareImage,
+    version: str = "2.50",
+) -> Tuple[List[dict], List[Tuple[int, int, str]], dict]:
+    """Synthesize standalone Section 4 RAM patch words for Open Gate 3840x2880 (23.98P & 24.00P)."""
+    if version != "2.50":
+        raise ValueError(
+            f"Open Gate 24P currently targets GFX100 II v2.50 only (requested v{version})."
+        )
+
+    # Read reference PDAF & ISP geometry structs dynamically from user's local GXUP0009.DAT
+    et_5190 = et.unpack("<4i", ET_TBL_5190 + 0x07 * 16)
+    et_5330 = et.unpack("<4i", ET_TBL_5330 + 0x07 * 16)
+    et_54d0 = et.unpack("<4i", ET_TBL_54D0 + 0x07 * 16)
+    assert et_5190 == et_54d0 and len(et_5190) == 4
+    assert len(et_5330) == 4
+
+    et_geom_row15 = et.read(ET_ISP_GEOM_TABLE + 15 * 12, 12)
+    assert gfx.read(GFX_ISP_GEOM_TABLE + 14 * 12, 12) == gfx.read(GFX_ISP_GEOM_TABLE + 15 * 12, 12)
+
+    sec4_map: Dict[int, Tuple[int, int, str]] = {}
+    sec5_map: Dict[int, Tuple[int, int, str]] = {}
+
+    def add_sec4(addr: int, expected_old: int, new_val: int, desc: str) -> None:
+        assert addr % 4 == 0 and SEC4_INIT_LO <= addr < SEC4_INIT_HI, hex(addr)
+        assert addr not in sec4_map, f"dup sec4 {addr:#x}: {desc}"
+        got = gfx.unpack("<I", addr)[0]
+        assert got == expected_old, f"{desc} @ {addr:#x}: got {got:#x}, want {expected_old:#x}"
+        sec4_map[addr] = (got, new_val, desc)
+
+    def add_sec4_insn(addr: int, expected_asm: str, new_word: int, want_asm: str, desc: str) -> None:
+        got = gfx.unpack("<I", addr)[0]
+        assert disasm_one(addr, got) == expected_asm, (hex(addr), disasm_one(addr, got), expected_asm)
+        assert disasm_one(addr, new_word) == want_asm, (hex(addr), disasm_one(addr, new_word), want_asm)
+        add_sec4(addr, got, new_word, desc)
+
+    def emit_cave_insns(start_addr: int, pairs: List[Tuple[int, str]], label: str) -> int:
+        pc = start_addr
+        for word, want_asm in pairs:
+            got_asm = disasm_one(pc, word)
+            assert got_asm == want_asm, f"{label} @ {pc:#x}: got '{got_asm}', want '{want_asm}'"
+            add_sec4(pc, 0, word, f"{label}@{pc:#x}")
+            pc += 4
+        return pc
+
+    def add_sec5_u32(addr: int, expected_old: int, new_val: int, desc: str) -> None:
+        assert addr % 4 == 0 and SEC5_INIT_LO <= addr < SEC5_INIT_HI, hex(addr)
+        assert addr not in sec5_map, f"dup sec5 {addr:#x}: {desc}"
+        got = gfx.unpack("<I", addr)[0]
+        assert got == expected_old, f"{desc} @ {addr:#x}: got {got:#x}, want {expected_old:#x}"
+        assert got != new_val, f"{desc}: no-op"
+        sec5_map[addr] = (got, new_val, desc)
+
+    def add_sec5_insn(addr: int, expected_asm: str, new_word: int, want_asm: str, desc: str) -> None:
+        got = gfx.unpack("<I", addr)[0]
+        assert disasm_one(addr, got) == expected_asm, (hex(addr), disasm_one(addr, got), expected_asm)
+        assert disasm_one(addr, new_word) == want_asm, (hex(addr), disasm_one(addr, new_word), want_asm)
+        add_sec5_u32(addr, got, new_word, desc)
+
+    def patch_sec5_bytes(base_addr: int, new_bytes: bytes, label: str) -> None:
+        old_bytes = gfx.read(base_addr, len(new_bytes))
+        if old_bytes == new_bytes:
+            return
+        start_aligned = base_addr & ~3
+        end_aligned = (base_addr + len(new_bytes) + 3) & ~3
+        buf_old = bytearray(gfx.read(start_aligned, end_aligned - start_aligned))
+        buf_new = bytearray(buf_old)
+        rel = base_addr - start_aligned
+        buf_new[rel : rel + len(new_bytes)] = new_bytes
+        for off in range(0, len(buf_old), 4):
+            o = struct.unpack_from("<I", buf_old, off)[0]
+            n = struct.unpack_from("<I", buf_new, off)[0]
+            if o != n:
+                add_sec5_u32(start_aligned + off, o, n, f"{label}[+{off:#x}]")
+
+    # A. Movie LiveView 4:3 aspect & AF Box scaling stubs (0x016F5368 .. 0x016F53F0)
+    pre_pc = CAVE_PRE_START
+    stub_lv_asp = pre_pc
+    lv_orig = stub_lv_asp + 8 * 4
+    pre_pc = emit_cave_insns(stub_lv_asp, [
+        (enc_adrp(stub_lv_asp + 0x00, 1, 0x0297C000), "adrp x1, #0x297c000"),
+        (enc_ldr_w_uimm(2, 1, 0x28), "ldr w2, [x1, #0x28]"),
+        (enc_cmp_w_imm(2, 0x2D), "cmp w2, #0x2d"),
+        (enc_bcond(stub_lv_asp + 0x0C, lv_orig, 1), f"b.ne #{lv_orig:#x}"),
+        (enc_ldr_w_uimm(2, 1, 0x13C), "ldr w2, [x1, #0x13c]"),
+        (enc_cmp_w_imm(2, 15), "cmp w2, #0xf"),
+        (enc_bcond(stub_lv_asp + 0x18, lv_orig, 1), f"b.ne #{lv_orig:#x}"),
+        (enc_b(stub_lv_asp + 0x1C, 0x015EA100), "b #0x15ea100"),
+        (enc_movz_w(1, 2), "mov w1, #2"),
+        (enc_b(stub_lv_asp + 0x24, 0x015EA0CC), "b #0x15ea0cc"),
+    ], "stub_lv_asp")
+    add_sec4_insn(0x015EA0C8, "mov w1, #2", enc_b(0x015EA0C8, stub_lv_asp), f"b #{stub_lv_asp:#x}", "lv_asp_hook")
+
+    stub_afbox1 = pre_pc
+    af1_done = stub_afbox1 + 10 * 4
+    pre_pc = emit_cave_insns(stub_afbox1, [
+        (enc_cmp_w_imm(5, 1), "cmp w5, #1"),
+        (enc_bcond(stub_afbox1 + 0x04, af1_done, 1), f"b.ne #{af1_done:#x}"),
+        (enc_adrp(stub_afbox1 + 0x08, 1, 0x0297C000), "adrp x1, #0x297c000"),
+        (enc_ldr_w_uimm(2, 1, 0x28), "ldr w2, [x1, #0x28]"),
+        (enc_cmp_w_imm(2, 0x2D), "cmp w2, #0x2d"),
+        (enc_bcond(stub_afbox1 + 0x14, af1_done, 1), f"b.ne #{af1_done:#x}"),
+        (enc_ldr_w_uimm(2, 1, 0x13C), "ldr w2, [x1, #0x13c]"),
+        (enc_cmp_w_imm(2, 15), "cmp w2, #0xf"),
+        (enc_bcond(stub_afbox1 + 0x20, af1_done, 1), f"b.ne #{af1_done:#x}"),
+        (enc_movz_w(5, 0), "mov w5, #0"),
+        (enc_mov_w(21, 5), "mov w21, w5"),
+        (enc_b(stub_afbox1 + 0x2C, 0x0313F1A4), "b #0x313f1a4"),
+    ], "stub_afbox1")
+    add_sec5_insn(0x0313F1A0, "mov w21, w5", enc_b(0x0313F1A0, stub_afbox1), f"b #{stub_afbox1:#x}", "afbox1_hook")
+
+    orig_ubfiz_x21 = gfx.unpack("<I", 0x015E8164)[0]
+    assert disasm_one(0x015E8164, orig_ubfiz_x21) == "ubfiz x21, x21, #4, #0x20"
+    stub_afbox2 = pre_pc
+    af2_done = stub_afbox2 + 10 * 4
+    pre_pc = emit_cave_insns(stub_afbox2, [
+        (enc_cmp_w_imm(21, 1), "cmp w21, #1"),
+        (enc_bcond(stub_afbox2 + 0x04, af2_done, 1), f"b.ne #{af2_done:#x}"),
+        (enc_adrp(stub_afbox2 + 0x08, 2, 0x0297C000), "adrp x2, #0x297c000"),
+        (enc_ldr_w_uimm(6, 2, 0x28), "ldr w6, [x2, #0x28]"),
+        (enc_cmp_w_imm(6, 0x2D), "cmp w6, #0x2d"),
+        (enc_bcond(stub_afbox2 + 0x14, af2_done, 1), f"b.ne #{af2_done:#x}"),
+        (enc_ldr_w_uimm(6, 2, 0x13C), "ldr w6, [x2, #0x13c]"),
+        (enc_cmp_w_imm(6, 15), "cmp w6, #0xf"),
+        (enc_bcond(stub_afbox2 + 0x20, af2_done, 1), f"b.ne #{af2_done:#x}"),
+        (enc_movz_w(21, 0), "mov w21, #0"),
+        (orig_ubfiz_x21, "ubfiz x21, x21, #4, #0x20"),
+        (enc_b(stub_afbox2 + 0x2C, 0x015E8168), "b #0x15e8168"),
+    ], "stub_afbox2")
+    add_sec4_insn(0x015E8164, "ubfiz x21, x21, #4, #0x20", enc_b(0x015E8164, stub_afbox2), f"b #{stub_afbox2:#x}", "afbox2_hook")
+    assert pre_pc <= TRAMPOLINE_ADDR
+
+    # B. Dual-HTS 24.000P / 23.976P sensor timing (0.000 ppm) + SPI bank 46 + profile 60
+    for base, tname in ((TROW_AUX0, "trow_aux0"), (TROW_AUX1, "trow_aux1"), (TROW_AUX2, "trow_aux2")):
+        v81 = gfx.unpack("<I", base + 81 * 4)[0]
+        v113 = gfx.unpack("<I", base + 113 * 4)[0]
+        add_sec5_u32(base + 113 * 4, v113, v81, f"{tname}[113]<-row81")
+
+    assert 5856 * 494 + (6072 - 5856) * 496 == 3_000_000 and 6072 - 2583 == 3489
+    target_rb = (6072, 6072, 494, 496, 5856, 24000, 2583, 23939)
+    for base, rname in ((RATE_BANK_0, "rate_bank0"), (RATE_BANK_1, "rate_bank1")):
+        row = base + 113 * 32
+        stock = gfx.unpack("<8I", row)
+        assert stock == (65500, 2022, 510, 512, 65500, 69820, 0, 14323)
+        for idx in range(8):
+            if stock[idx] != target_rb[idx]:
+                add_sec5_u32(row + idx * 4, stock[idx], target_rb[idx], f"{rname}[113][{idx}]")
+
+    t113_old = gfx.unpack("<14I", CCD_TIMING_ROWS + 113 * 0x38)
+    assert t113_old == (13120, 1, 1, 1, 720949, 7840, 10, 101922, 0, 0, 1, 514, 32, 1)
+    t113_new = (TARGET_SPI_BANK * 410, 2, 3, 3, 1048634, 7376, 16, 101922, 0, 0, 1, 514, 15, 1)
+    for idx in range(14):
+        if t113_old[idx] != t113_new[idx]:
+            add_sec5_u32(CCD_TIMING_ROWS + 113 * 0x38 + idx * 4, t113_old[idx], t113_new[idx], f"trow113[+{idx*4:#x}]")
+
+    # Copy reference SPI bank & receiver profile dynamically from local GXUP0009.DAT
+    patch_sec5_bytes(SPI_BANKS_BASE + TARGET_SPI_BANK * 410 * 4, et.read(ET_SPI_BANKS_BASE + 15 * 410 * 4, 205 * 8), "spi46<-et15")
+    patch_sec5_bytes(PROF_T1A + TARGET_PROF * 0x20, et.read(ET_PROF_T1A + 26 * 0x20, 0x20), "prof60.t1a<-et26")
+    patch_sec5_bytes(PROF_T1B + TARGET_PROF * 0x20, et.read(ET_PROF_T1B + 26 * 0x20, 0x20), "prof60.t1b<-et26")
+    patch_sec5_bytes(PROF_T2 + TARGET_PROF * 0x28, et.read(ET_PROF_T2 + 26 * 0x28, 0x28), "prof60.t2<-et26")
+    patch_sec5_bytes(PROF_T3 + TARGET_PROF * 0x16, et.read(ET_PROF_T3 + 26 * 0x16, 0x16), "prof60.t3<-et26")
+    patch_sec5_bytes(PROF_AUX_U8 + TARGET_PROF, bytes([15]), "prof60.aux_u8<-15")
+    assert gfx.unpack("<I", PROF_AUX_U32 + TARGET_PROF * 4)[0] == 0x0E
+
+    add_sec5_u32(CCD_INDICES + 348 * 8 + 0, 86, 113, "ccd348.timing_row")
+    add_sec5_u32(CCD_RECEIVER_MAP + 348 * 24 + 4, 29, TARGET_PROF, "ccd348.rec_profile")
+    add_sec5_u32(0x037ABA60, 0x38383838, 0x32383838, "ccd348.subtype_0x29")
+    add_sec5_u32(CCD_SENSOR_MODE_TBL + 348 * 16 + 0, 0x12, 0x0F, "ccd348.sm.f0")
+    add_sec5_u32(CCD_SENSOR_MODE_TBL + 348 * 16 + 4, 0x30, 0x2A, "ccd348.sm.mode_code")
+
+    # Pair 54 (23.98P) & Pair 55 (24.00P) -> CCD 348
+    add_sec5_u32(MOVIE_CCD_PAIRS + 54 * 8 + 0, 356, 348, "pair54[0]->348")
+    add_sec5_u32(MOVIE_CCD_PAIRS + 54 * 8 + 4, 356, 348, "pair54[1]->348")
+    add_sec5_u32(MOVIE_CCD_PAIRS + 55 * 8 + 0, 355, 348, "pair55[0]->348")
+    add_sec5_u32(MOVIE_CCD_PAIRS + 55 * 8 + 4, 355, 348, "pair55[1]->348")
+
+    # ISP crop/margin geometry for subtype 0x29
+    add_sec5_insn(0x0308E360, "cbnz w0, #0x308e45c", enc_nop(), "nop", "d6b0.flag")
+    add_sec5_insn(0x0308E37C, "mov w0, #0x880", enc_movz_w(0, 0xB54), "mov w0, #0xb54", "d6b0.r0.h")
+    add_sec5_insn(0x0308E390, "mov w0, #-8", enc_movn_w(0, -10), "mov w0, #-0xa", "d6b0.r1.tb")
+    add_sec5_insn(0x0308E3A4, "mov w0, #0x870", enc_movz_w(0, 0xB40), "mov w0, #0xb40", "d6b0.r1.h")
+    add_sec5_insn(0x0308E3B8, "mov w0, #0x10", enc_movz_w(0, 8), "mov w0, #8", "d6b0.r2.tb")
+    add_sec5_insn(0x0308E3CC, "mov w2, #0x8a0", enc_movz_w(2, 0xB64), "mov w2, #0xb64", "d6b0.r2.h")
+    add_sec5_insn(0x0308E3E0, "mov w2, #0x2c", enc_movz_w(2, 0x24), "mov w2, #0x24", "d6b0.r3.top")
+    add_sec5_insn(0x0308E3E8, "mov w2, #0x16", enc_movz_w(2, 8), "mov w2, #8", "d6b0.r3.bot")
+    add_sec5_insn(0x0308E3F8, "mov w3, #0x8c2", enc_movz_w(3, 0xB80), "mov w3, #0xb80", "d6b0.r3.h")
+    add_sec5_insn(0x0308E41C, "mov w1, #0x8a6", enc_movz_w(1, 0xB64), "mov w1, #0xb64", "d6b0.r4r5.h")
+
+    add_sec5_insn(0x0308FEF8, "mov w0, #0x10", enc_movz_w(0, 8), "mov w0, #8", "f8fc.tb")
+    add_sec5_insn(0x0308FF0C, "mov w0, #0x8a0", enc_movz_w(0, 0xB64), "mov w0, #0xb64", "f8fc.h")
+
+    add_sec5_insn(0x03090AF0, "cbnz w22, #0x3090b48", enc_nop(), "nop", "0318.flag")
+    add_sec5_insn(0x03090B00, "mov w1, #0x20", enc_movz_w(1, 0x10), "mov w1, #0x10", "0318.r0.tb")
+    add_sec5_insn(0x03090B14, "mov w1, #0x880", enc_movz_w(1, 0xB54), "mov w1, #0xb54", "0318.r0.h")
+    add_sec5_insn(0x03090B2C, "str w0, [x19, #0x20]", enc_movz_w(0, 0xC), "mov w0, #0xc", "0318.r1.top_imm")
+    add_sec5_insn(0x03090B30, "str w1, [x19, #0x24]", enc_str_w_uimm(0, 19, 0x20), "str w0, [x19, #0x20]", "0318.r1.top")
+    add_sec5_insn(0x03090B34, "mov w0, #0xfc0", enc_str_w_uimm(0, 19, 0x24), "str w0, [x19, #0x24]", "0318.r1.bot")
+    add_sec5_insn(0x03090B38, "str w0, [x19, #0x28]", enc_movz_w(0, 0xFC0), "mov w0, #0xfc0", "0318.r1.w_imm")
+    add_sec5_insn(0x03090B3C, "mov w0, #0x8ae", enc_str_w_uimm(0, 19, 0x28), "str w0, [x19, #0x28]", "0318.r1.w")
+    add_sec5_insn(0x03090B40, "str w0, [x19, #0x2c]", enc_movz_w(0, 0xB6C), "mov w0, #0xb6c", "0318.r1.h_imm")
+    add_sec5_insn(0x03090B44, "b #0x3090408", enc_str_w_uimm(0, 19, 0x2C), "str w0, [x19, #0x2c]", "0318.r1.h")
+    add_sec5_insn(0x03090B48, "mov w0, #0x14", enc_b(0x03090B48, 0x03090408), "b #0x3090408", "0318.epilogue")
+
+    add_sec5_insn(0x03094428, "mov w20, #0", enc_movz_w(20, 0xE), "mov w20, #0xe", "4140.row14")
+    add_sec5_insn(0x0309442C, "b #0x30942d0", enc_b(0x0309442C, 0x030941E4), "b #0x30941e4", "4140.ret")
+
+    add_sec5_insn(0x03091D74, "bl #0x308d300", enc_bl(0x03091D74, 0x0308E45C), "bl #0x308e45c", "1d5c.d300")
+    add_sec5_insn(0x0308E45C, "str wzr, [x19]", enc_cmp_w_imm(0, 0x29), "cmp w0, #0x29", "d300.cmp")
+    add_sec5_insn(0x0308E460, "str wzr, [x19, #4]", enc_movz_w(1, 0x25), "mov w1, #0x25", "d300.mov")
+    add_sec5_insn(0x0308E464, "str wzr, [x19, #8]", enc_csel_w(0, 1, 0, 0), "csel w0, w1, w0, eq", "d300.csel")
+    add_sec5_insn(0x0308E468, "str wzr, [x19, #0xc]", enc_b(0x0308E468, 0x0308D300), "b #0x308d300", "d300.tail")
+    patch_sec5_bytes(0x037AB60C + 0x29, bytes([0x18]), "d3fc[0x29]<-0x25")
+    patch_sec5_bytes(0x037ABD68 + 0x29 * 2, struct.pack("<h", 0xB9), "53c8[0x29]<-0x25")
+    patch_sec5_bytes(0x037ABDF4 + 0x29, bytes([0x18]), "59d4[0x29]<-0x25")
+
+    # Profile 60 AF region & geometry collision fixes
+    af_row0 = gfx.unpack("<8I", AF_REGION_TABLE + 0 * 32)
+    af_row2 = gfx.unpack("<8I", AF_REGION_TABLE + 2 * 32)
+    for idx in range(8):
+        if af_row2[idx] != af_row0[idx]:
+            add_sec5_u32(AF_REGION_TABLE + 2 * 32 + idx * 4, af_row2[idx], af_row0[idx], f"prof60.af_row2[{idx}]")
+    add_sec5_insn(0x03302974, "mov w0, #0x1236", enc_movz_w(0, 0), "mov w0, #0", "prof60.col4_3302974")
+    add_sec5_insn(0x03302338, "mov w0, #0xf", enc_movz_w(0, 0xE), "mov w0, #0xe", "prof60.col6_prof1a_to_row14")
+    patch_sec5_bytes(GFX_ISP_GEOM_TABLE + 15 * 12, et_geom_row15, "prof60.col6_geom_row15<-et15")
+
+    # C. Reserve Section 5 trampoline table space (including 14 hook slots emitted below)
+    extra_sec5_hooks = 9 + 3 + 1 + 1
+    total_sec5_writes = len(sec5_map) + extra_sec5_hooks
+    sec5_tbl_end = TRAMPOLINE_TABLE + total_sec5_writes * 8 + 8
+
+    # D. Section 6 in-camera playback mini-trampoline (3840x2880 4:3)
+    sec6_tramp_addr = (sec5_tbl_end + 7) & ~7
+    sec6_tbl_addr = sec6_tramp_addr + 20 * 4
+    sec6_pairs = [
+        (0x068F6E6C, enc_movz_w(0, 0), "sec6.068f6e6c"),
+        (0x069F60DC, (2880 << 16) | 3840, "sec6.069f60dc"),
+        (0x069F7118, (2880 << 16) | 3840, "sec6.069f7118"),
+    ]
+    emit_cave_insns(
+        sec6_tramp_addr,
+        build_trampoline_words(sec6_tramp_addr, SEC6_LOADER_TARGET, sec6_tbl_addr),
+        "sec6_tramp",
+    )
+    add_sec4_insn(
+        SEC6_HOOK_ADDR,
+        f"bl #{SEC6_LOADER_TARGET:#x}",
+        enc_bl(SEC6_HOOK_ADDR, sec6_tramp_addr),
+        f"bl #{sec6_tramp_addr:#x}",
+        "sec6_hook",
+    )
+
+    cur = sec6_tbl_addr
+    for addr, val, desc in sec6_pairs:
+        add_sec4(cur, 0, addr, f"sec6_tbl.addr({desc})")
+        add_sec4(cur + 4, 0, val, f"sec6_tbl.val({desc})")
+        cur += 8
+    cur += 8  # null terminator
+
+    # E. Dynamic PDAF geometry structs + 9 CCD 348 PDAF stubs
+    pdaf_pc = (cur + 15) & ~15
+    et_5190_54d0_addr = pdaf_pc
+    for i, val in enumerate(struct.unpack("<4I", struct.pack("<4i", *et_5190))):
+        add_sec4(pdaf_pc + i * 4, 0, val, f"et_5190_54d0[{i}]")
+    pdaf_pc += 16
+
+    et_5330_addr = pdaf_pc
+    for i, val in enumerate(struct.unpack("<4I", struct.pack("<4i", *et_5330))):
+        add_sec4(pdaf_pc + i * 4, 0, val, f"et_5330[{i}]")
+    pdaf_pc += 16
+
+    pdaf_code_start = pdaf_pc
+
+    s1 = pdaf_pc
+    s1_hit = s1 + 4 * 4
+    pdaf_pc = emit_cave_insns(s1, [
+        (enc_cmp_w_imm(21, 348), "cmp w21, #0x15c"),
+        (enc_bcond(s1 + 0x04, s1_hit, 0), f"b.eq #{s1_hit:#x}"),
+        (enc_add_x_reg(2, 2, 19), "add x2, x2, x19"),
+        (enc_b(s1 + 0x0C, 0x03516D28), "b #0x3516d28"),
+        (enc_adr(s1_hit + 0x00, 2, et_5190_54d0_addr), f"adr x2, #{et_5190_54d0_addr:#x}"),
+        (enc_b(s1_hit + 0x04, 0x03516D28), "b #0x3516d28"),
+    ], "pdaf_site1")
+    add_sec5_insn(0x03516D24, "add x2, x2, x19", enc_b(0x03516D24, s1), f"b #{s1:#x}", "pdaf.site1")
+
+    s2 = pdaf_pc
+    s2_hit = s2 + 4 * 4
+    pdaf_pc = emit_cave_insns(s2, [
+        (enc_mov_x(19, 1), "mov x19, x1"),
+        (enc_cmp_w_imm(0, 348), "cmp w0, #0x15c"),
+        (enc_bcond(s2 + 0x08, s2_hit, 0), f"b.eq #{s2_hit:#x}"),
+        (enc_b(s2 + 0x0C, 0x03517EDC), "b #0x3517edc"),
+        (enc_adr(s2 + 0x10, 0, et_5190_54d0_addr), f"adr x0, #{et_5190_54d0_addr:#x}"),
+        (enc_b(s2 + 0x14, 0x03517EF0), "b #0x3517ef0"),
+    ], "pdaf_p2")
+    add_sec5_insn(0x03517ED8, "mov x19, x1", enc_b(0x03517ED8, s2), f"b #{s2:#x}", "pdaf.p2")
+
+    s3 = pdaf_pc
+    s3_hit = s3 + 4 * 4
+    pdaf_pc = emit_cave_insns(s3, [
+        (enc_cmp_w_imm(21, 348), "cmp w21, #0x15c"),
+        (enc_bcond(s3 + 0x04, s3_hit, 0), f"b.eq #{s3_hit:#x}"),
+        (enc_add_x_reg(2, 0, 1), "add x2, x0, x1"),
+        (enc_b(s3 + 0x0C, 0x0350DC9C), "b #0x350dc9c"),
+        (enc_adr(s3 + 0x10, 1, et_5330_addr), f"adr x1, #{et_5330_addr:#x}"),
+        (enc_mov_x(2, 1), "mov x2, x1"),
+        (enc_movz_x(0, 0), "mov x0, #0"),
+        (enc_b(s3 + 0x1C, 0x0350DC9C), "b #0x350dc9c"),
+    ], "pdaf_p3")
+    add_sec5_insn(0x0350DC98, "add x2, x0, x1", enc_b(0x0350DC98, s3), f"b #{s3:#x}", "pdaf.p3")
+
+    s4 = pdaf_pc
+    s4_hit = s4 + 4 * 4
+    pdaf_pc = emit_cave_insns(s4, [
+        (enc_cmp_w_imm(25, 348), "cmp w25, #0x15c"),
+        (enc_bcond(s4 + 0x04, s4_hit, 0), f"b.eq #{s4_hit:#x}"),
+        (enc_add_x_reg(2, 3, 1), "add x2, x3, x1"),
+        (enc_b(s4 + 0x0C, 0x03511874), "b #0x3511874"),
+        (enc_adr(s4 + 0x10, 1, et_5330_addr), f"adr x1, #{et_5330_addr:#x}"),
+        (enc_mov_x(2, 1), "mov x2, x1"),
+        (enc_movz_x(3, 0), "mov x3, #0"),
+        (enc_b(s4 + 0x1C, 0x03511874), "b #0x3511874"),
+    ], "pdaf_p4")
+    add_sec5_insn(0x03511870, "add x2, x3, x1", enc_b(0x03511870, s4), f"b #{s4:#x}", "pdaf.p4")
+
+    s5 = pdaf_pc
+    s5_hit = s5 + 4 * 4
+    pdaf_pc = emit_cave_insns(s5, [
+        (enc_cmp_w_imm(25, 348), "cmp w25, #0x15c"),
+        (enc_bcond(s5 + 0x04, s5_hit, 0), f"b.eq #{s5_hit:#x}"),
+        (enc_add_x_reg(3, 0, 2), "add x3, x0, x2"),
+        (enc_b(s5 + 0x0C, 0x03511944), "b #0x3511944"),
+        (enc_adr(s5 + 0x10, 2, et_5190_54d0_addr), f"adr x2, #{et_5190_54d0_addr:#x}"),
+        (enc_mov_x(3, 2), "mov x3, x2"),
+        (enc_movz_x(0, 0), "mov x0, #0"),
+        (enc_b(s5 + 0x1C, 0x03511944), "b #0x3511944"),
+    ], "pdaf_p5")
+    add_sec5_insn(0x03511940, "add x3, x0, x2", enc_b(0x03511940, s5), f"b #{s5:#x}", "pdaf.p5")
+
+    s6 = pdaf_pc
+    s6_hit = s6 + 5 * 4
+    pdaf_pc = emit_cave_insns(s6, [
+        (enc_ldr_w_uimm(4, 21, 0x40), "ldr w4, [x21, #0x40]"),
+        (enc_cmp_w_imm(4, 348), "cmp w4, #0x15c"),
+        (enc_bcond(s6 + 0x08, s6_hit, 0), f"b.eq #{s6_hit:#x}"),
+        (enc_add_x_reg(2, 0, 1), "add x2, x0, x1"),
+        (enc_b(s6 + 0x10, 0x03512450), "b #0x3512450"),
+        (enc_adr(s6 + 0x14, 1, et_5190_54d0_addr), f"adr x1, #{et_5190_54d0_addr:#x}"),
+        (enc_mov_x(2, 1), "mov x2, x1"),
+        (enc_movz_x(0, 0), "mov x0, #0"),
+        (enc_b(s6 + 0x20, 0x03512450), "b #0x3512450"),
+    ], "pdaf_p6")
+    add_sec5_insn(0x0351244C, "add x2, x0, x1", enc_b(0x0351244C, s6), f"b #{s6:#x}", "pdaf.p6")
+
+    s7 = pdaf_pc
+    s7_hit = s7 + 5 * 4
+    pdaf_pc = emit_cave_insns(s7, [
+        (enc_ldr_w_uimm(4, 21, 0x40), "ldr w4, [x21, #0x40]"),
+        (enc_cmp_w_imm(4, 348), "cmp w4, #0x15c"),
+        (enc_bcond(s7 + 0x08, s7_hit, 0), f"b.eq #{s7_hit:#x}"),
+        (enc_add_x_reg(2, 0, 1), "add x2, x0, x1"),
+        (enc_b(s7 + 0x10, 0x03512488), "b #0x3512488"),
+        (enc_adr(s7 + 0x14, 1, et_5330_addr), f"adr x1, #{et_5330_addr:#x}"),
+        (enc_mov_x(2, 1), "mov x2, x1"),
+        (enc_movz_x(0, 0), "mov x0, #0"),
+        (enc_b(s7 + 0x20, 0x03512488), "b #0x3512488"),
+    ], "pdaf_p7")
+    add_sec5_insn(0x03512484, "add x2, x0, x1", enc_b(0x03512484, s7), f"b #{s7:#x}", "pdaf.p7")
+
+    s8 = pdaf_pc
+    s8_hit = s8 + 5 * 4
+    pdaf_pc = emit_cave_insns(s8, [
+        (enc_ldr_w_uimm(2, 21, 0x40), "ldr w2, [x21, #0x40]"),
+        (enc_cmp_w_imm(2, 348), "cmp w2, #0x15c"),
+        (enc_bcond(s8 + 0x08, s8_hit, 0), f"b.eq #{s8_hit:#x}"),
+        (enc_add_x_reg(2, 1, 0), "add x2, x1, x0"),
+        (enc_b(s8 + 0x10, 0x03514934), "b #0x3514934"),
+        (enc_adr(s8 + 0x14, 0, et_5330_addr), f"adr x0, #{et_5330_addr:#x}"),
+        (enc_mov_x(2, 0), "mov x2, x0"),
+        (enc_movz_x(1, 0), "mov x1, #0"),
+        (enc_b(s8 + 0x20, 0x03514934), "b #0x3514934"),
+    ], "pdaf_p8")
+    add_sec5_insn(0x03514930, "add x2, x1, x0", enc_b(0x03514930, s8), f"b #{s8:#x}", "pdaf.p8")
+
+    s9 = pdaf_pc
+    s9_hit = s9 + 5 * 4
+    pdaf_pc = emit_cave_insns(s9, [
+        (enc_ldr_w_uimm(2, 28, 0x14), "ldr w2, [x28, #0x14]"),
+        (enc_cmp_w_imm(2, 348), "cmp w2, #0x15c"),
+        (enc_bcond(s9 + 0x08, s9_hit, 0), f"b.eq #{s9_hit:#x}"),
+        (enc_add_x_reg(2, 0, 1), "add x2, x0, x1"),
+        (enc_b(s9 + 0x10, 0x0352A8E4), "b #0x352a8e4"),
+        (enc_adr(s9 + 0x14, 1, et_5190_54d0_addr), f"adr x1, #{et_5190_54d0_addr:#x}"),
+        (enc_mov_x(2, 1), "mov x2, x1"),
+        (enc_movz_x(0, 0), "mov x0, #0"),
+        (enc_b(s9 + 0x20, 0x0352A8E4), "b #0x352a8e4"),
+    ], "pdaf_p9")
+    add_sec5_insn(0x0352A8E0, "add x2, x0, x1", enc_b(0x0352A8E0, s9), f"b #{s9:#x}", "pdaf.p9")
+
+    # Profile 60 / CCD 348 AF & geometry stubs
+    s_c2 = pdaf_pc
+    s_c2_hit = s_c2 + 4 * 4
+    pdaf_pc = emit_cave_insns(s_c2, [
+        (enc_cmp_w_imm(0, TARGET_PROF), "cmp w0, #0x3c"),
+        (enc_bcond(s_c2 + 0x04, s_c2_hit, 0), f"b.eq #{s_c2_hit:#x}"),
+        (enc_sub_w_imm(0, 0, 0x16), "sub w0, w0, #0x16"),
+        (enc_b(s_c2 + 0x0C, 0x0333B7F4), "b #0x333b7f4"),
+        (enc_movz_w(0, 1), "mov w0, #1"),
+        (enc_b(s_c2_hit + 0x04, 0x0333B7FC), "b #0x333b7fc"),
+    ], "prof60_col2_is_movie_af")
+    add_sec5_insn(0x0333B7F0, "sub w0, w0, #0x16", enc_b(0x0333B7F0, s_c2), f"b #{s_c2:#x}", "prof60.col2")
+
+    s_c3 = pdaf_pc
+    s_c3_hit = s_c3 + 4 * 4
+    pdaf_pc = emit_cave_insns(s_c3, [
+        (enc_cmp_w_imm(2, TARGET_PROF), "cmp w2, #0x3c"),
+        (enc_bcond(s_c3 + 0x04, s_c3_hit, 0), f"b.eq #{s_c3_hit:#x}"),
+        (enc_sub_w_imm(2, 2, 0x21), "sub w2, w2, #0x21"),
+        (enc_b(s_c3 + 0x0C, 0x0333B7CC), "b #0x333b7cc"),
+        (enc_movz_w(0, 0xFC0), "mov w0, #0xfc0"),
+        (enc_b(s_c3_hit + 0x04, 0x0333B7B0), "b #0x333b7b0"),
+    ], "prof60_col3_333b764")
+    add_sec5_insn(0x0333B7C8, "sub w2, w2, #0x21", enc_b(0x0333B7C8, s_c3), f"b #{s_c3:#x}", "prof60.col3")
+
+    s_c5 = pdaf_pc
+    s_c5_hit = s_c5 + 4 * 4
+    pdaf_pc = emit_cave_insns(s_c5, [
+        (enc_cmp_w_imm(0, 348), "cmp w0, #0x15c"),
+        (enc_bcond(s_c5 + 0x04, s_c5_hit, 0), f"b.eq #{s_c5_hit:#x}"),
+        (enc_bl(s_c5 + 0x08, 0x03339828), "bl #0x3339828"),
+        (enc_b(s_c5 + 0x0C, 0x0352A5DC), "b #0x352a5dc"),
+        (enc_b(s_c5 + 0x10, 0x0352A6A4), "b #0x352a6a4"),
+    ], "prof60_col5_52a5c4")
+    add_sec5_insn(0x0352A5D8, "bl #0x3339828", enc_b(0x0352A5D8, s_c5), f"b #{s_c5:#x}", "prof60.col5")
+
+    s_c6 = pdaf_pc
+    s_c6_hit = s_c6 + 4 * 4
+    pdaf_pc = emit_cave_insns(s_c6, [
+        (enc_cmp_w_imm(19, TARGET_PROF), "cmp w19, #0x3c"),
+        (enc_bcond(s_c6 + 0x04, s_c6_hit, 0), f"b.eq #{s_c6_hit:#x}"),
+        (enc_cmp_w_imm(19, 0x22), "cmp w19, #0x22"),
+        (enc_b(s_c6 + 0x0C, 0x0330231C), "b #0x330231c"),
+        (enc_movz_w(0, 0xF), "mov w0, #0xf"),
+        (enc_b(s_c6_hit + 0x04, 0x0330212C), "b #0x330212c"),
+    ], "prof60_col6_3302098")
+    add_sec5_insn(0x03302318, "cmp w19, #0x22", enc_b(0x03302318, s_c6), f"b #{s_c6:#x}", "prof60.col6")
+
+    # Movie + S1/AF-ON FOV Crop Fix (23.98P and 24.00P -> zero FOV jump)
+    s_fov = pdaf_pc
+    s_fov_hit = s_fov + 17 * 4
+    s_fov_orig = s_fov + 18 * 4
+    pdaf_pc = emit_cave_insns(s_fov, [
+        (enc_cmp_w_imm(19, 0x13), "cmp w19, #0x13"),
+        (enc_bcond(s_fov + 0x04, s_fov_orig, 1), f"b.ne #{s_fov_orig:#x}"),
+        (enc_adrp(s_fov + 0x08, 0, 0x05873000), "adrp x0, #0x5873000"),
+        (enc_ldr_w_uimm(0, 0, 0x938), "ldr w0, [x0, #0x938]"),
+        (enc_cmp_w_imm(0, 348), "cmp w0, #0x15c"),
+        (enc_bcond(s_fov + 0x14, s_fov_hit, 0), f"b.eq #{s_fov_hit:#x}"),
+        (enc_adrp(s_fov + 0x18, 0, 0x0297C000), "adrp x0, #0x297c000"),
+        (enc_ldr_w_uimm(1, 0, 0x28), "ldr w1, [x0, #0x28]"),
+        (enc_cmp_w_imm(1, 0x2D), "cmp w1, #0x2d"),
+        (enc_bcond(s_fov + 0x24, s_fov_orig, 1), f"b.ne #{s_fov_orig:#x}"),
+        (enc_ldr_w_uimm(1, 0, 0x13C), "ldr w1, [x0, #0x13c]"),
+        (enc_cmp_w_imm(1, 15), "cmp w1, #0xf"),
+        (enc_bcond(s_fov + 0x30, s_fov_orig, 1), f"b.ne #{s_fov_orig:#x}"),
+        (enc_ldr_w_uimm(1, 0, 0x690), "ldr w1, [x0, #0x690]"),
+        (enc_sub_w_imm(1, 1, 1), "sub w1, w1, #1"),
+        (enc_cmp_w_imm(1, 1), "cmp w1, #1"),
+        (enc_bcond(s_fov + 0x40, s_fov_orig, 8), f"b.hi #{s_fov_orig:#x}"),
+        (enc_b(s_fov + 0x44, 0x03302C34), "b #0x3302c34"),
+        (enc_cmp_w_imm(19, 0x13), "cmp w19, #0x13"),
+        (enc_b(s_fov + 0x4C, 0x03302C28), "b #0x3302c28"),
+    ], "og_fov_3302bd8")
+    add_sec5_insn(0x03302C24, "cmp w19, #0x13", enc_b(0x03302C24, s_fov), f"b #{s_fov:#x}", "og_fov_3302c24")
+    assert pdaf_pc <= CAVE_END, f"Cave overflow: {pdaf_pc:#x} > {CAVE_END:#x}"
+
+    # Emit Section 5 post-decompress trampoline + table
+    tramp_end = emit_cave_insns(
+        TRAMPOLINE_ADDR,
+        build_trampoline_words(TRAMPOLINE_ADDR, SEC5_LOADER_TARGET, TRAMPOLINE_TABLE),
+        "sec5_tramp",
+    )
+    assert tramp_end == TRAMPOLINE_TABLE
+    add_sec4_insn(
+        SEC5_HOOK_ADDR,
+        f"bl #{SEC5_LOADER_TARGET:#x}",
+        enc_bl(SEC5_HOOK_ADDR, TRAMPOLINE_ADDR),
+        f"bl #{TRAMPOLINE_ADDR:#x}",
+        "sec5_loader_hook",
+    )
+
+    sec5_pairs = [(addr, val, desc) for addr, (_, val, desc) in sorted(sec5_map.items())]
+    assert len(sec5_pairs) == total_sec5_writes
+    cur = TRAMPOLINE_TABLE
+    for addr, val, desc in sec5_pairs:
+        assert cur + 8 < sec6_tramp_addr
+        add_sec4(cur, 0, addr, f"sec5_tbl.addr({desc})")
+        add_sec4(cur + 4, 0, val, f"sec5_tbl.val({desc})")
+        cur += 8
+    assert cur + 8 == sec5_tbl_end and gfx.unpack("<2I", cur) == (0, 0)
+
+    # F. Direct Section 4 data table edits (GEOMETRY rows 14/18 + DIM + CODEC 132..137)
+    for grow in (14, 18):
+        gbase = GEOMETRY_TABLE + grow * 40
+        assert gfx.unpack("<10I", gbase) == (0, 9552, 3184, 4776, 3184, 1, 2, 1, grow, 206736)
+        add_sec4(gbase + 0x04, 9552, 3868, f"row{grow}.src_w")
+        add_sec4(gbase + 0x08, 3184, 2900, f"row{grow}.src_h")
+        add_sec4(gbase + 0x0C, 4776, 3840, f"row{grow}.dst_w")
+        add_sec4(gbase + 0x10, 3184, 2880, f"row{grow}.dst_h")
+        add_sec4(gbase + 0x14, 1, 3, f"row{grow}.hs")
+        add_sec4(gbase + 0x18, 2, 3, f"row{grow}.vs")
+        add_sec4(gbase + 0x24, 206736, 206064, f"row{grow}.eeprom")
+
+    add_sec4(DIM_WIDTH_TABLE + (15 * 11 + 1) * 4, 4776, 3840, "dim_w[15,1]")
+    add_sec4(DIM_HEIGHT_TABLE + (15 * 11 + 1) * 4, 3184, 2880, "dim_h[15,1]")
+    for row_idx in (132, 133, 134, 135, 136, 137):
+        row = CODEC_TABLE + row_idx * 0x40
+        add_sec4(row + 0x10, 4776, 3840, f"codec[{row_idx}].w")
+        add_sec4(row + 0x14, 3184, 2880, f"codec[{row_idx}].h")
+
+    # Validate zero FP/SIMD across all emitted cave code spans
+    for name, start_va, end_va in (
+        ("pre_cave", CAVE_PRE_START, pre_pc),
+        ("sec5_tramp", TRAMPOLINE_ADDR, TRAMPOLINE_TABLE),
+        ("sec6_tramp", sec6_tramp_addr, sec6_tbl_addr),
+        ("pdaf_fov_stubs", pdaf_code_start, pdaf_pc),
+    ):
+        raw_cave = b"".join(struct.pack("<I", sec4_map[a][1]) for a in range(start_va, end_va, 4))
+        errs = validate_cave_instructions(start_va, raw_cave, require_no_fp=True)
+        assert not errs, f"{name} FP/alignment check failed: {errs}"
+
+    all_words = [{"address": a, "old": o, "new": n} for a, (o, n, _) in sorted(sec4_map.items())]
+    meta = {
+        "version": version,
+        "words": len(all_words),
+        "sec5_writes": len(sec5_pairs),
+        "sec6_writes": len(sec6_pairs),
+        "cave_end": hex(pdaf_pc),
+        "cave_free_bytes": CAVE_END - pdaf_pc,
+    }
+    return all_words, sec5_pairs, meta

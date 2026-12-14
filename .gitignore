@@ -1,0 +1,33 @@
+# Local official firmware binaries (NEVER commit vendor firmware)
+firmware/
+*.DAT
+*.dat
+
+# Local build outputs, unpacked firmware caches, and generated patch manifests
+build/
+dist/
+sd-card-*/
+*.ram_patches.json
+*.bin
+*.elf
+*.zip
+*.img
+*.rom
+*.bak
+*.raw
+
+# Hardware dumps / backups (NEVER commit camera dumps)
+backups/
+*-backups/
+flash*
+
+# Python & tooling artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.DS_Store
+Thumbs.db
