@@ -6,7 +6,8 @@
 > **FUJIFILM GFX100 II 开源纯内存（RAM-only / Slot 2）机身增强项目。**  
 > **v0.2.0「四合一视频与监看套装（R3）」**：单张 Slot 2 SD 卡零冲突共存运行 **真 4:3 Open Gate（23.98P / 24.00P）**、**真 8K `1×1` 无跳行硬件超采 4K 30P**、**180° 快门角自动跟随**、**30 帧高刷波形图（Fast Waveform · `30 ms`）**。**不刷写机身 NOR Flash 与 NVRAM，拔卡重启即 100% 恢复原厂固件。**
 >
-> 👉 **[Read the Dedicated Achievements Showcase / 查看独立成果专题介绍 → `ACHIEVEMENTS.md`](./ACHIEVEMENTS.md)**
+> 👉 **[Read the Dedicated Achievements Showcase / 查看独立成果专题介绍 → `ACHIEVEMENTS.md`](./ACHIEVEMENTS.md)**  
+> 🤖 **[Not a developer? Copy our AI Agent Deployment Prompt / 不懂命令行？复制 AI Agent 一键陪跑部署提示词 → `DEPLOY_PROMPT.md`](./DEPLOY_PROMPT.md)**
 
 ---
 
@@ -56,7 +57,8 @@
 ### Prerequisites / 环境准备
 
 - **Python 3.10+** (`capstone`, `pyelftools`)
-- **`clang`** with AArch64 assembler support (needed to assemble `src/shutter_180/follow.S` and `src/fast_waveform/wave.S`; on macOS: `xcode-select --install`, on Linux: `sudo apt install clang`)
+- **`clang`** with AArch64 assembler support (needed to assemble `src/shutter_180/follow.S` and `src/fast_waveform/wave.S`; on macOS: `xcode-select --install`, on Linux: `sudo apt install clang`, on Windows: `winget install LLVM.LLVM` or WSL2)
+- **Rust `>= 1.88`** (`cargo` / `rustc`, edition 2024 — only required in Step 3 to build the external `gfx100ii-sd-card` packager binary from upstream `justjake/fujimod`)
 - Official FUJIFILM `.DAT` updaters placed in a local `firmware/` folder (gitignored):
   - **Required for `v2.50` targets (`r3`, `r2`, `fast-waveform`, `oversampled-4k`, `shutter-180`, `opengate-24p`)**: `GFX100II_v2.50_GXUP0006.DAT` (SHA-256 `b5bba32fd98dc5f2364852d1007d1fe6c004216e601972d5760aae7f1254d6b1`)
   - **Required ONLY for `opengate-24p`, `r2`, & `r3` (`v2.50`)**: `ETERNA_GXUP0009.DAT` (GFX ETERNA 55 v1.10, SHA-256 `d1a28cace1bafba6155dda60063ec55997bc40fae22a77fc32c98e2ee64c7193`) — read locally at build time for sensor SPI / receiver / PDAF geometry tables *(**NOT required** for standalone `fast-waveform`, `oversampled-4k`, or `shutter-180`)*
@@ -95,18 +97,95 @@ Generated manifests and a SHA-256 build receipt are written to `./build/` (gitig
 - `build/oversampled_4k_v250.ram_patches.json` / `oversampled_4k_v251.ram_patches.json`
 - `build/shutter_180_v250.ram_patches.json` / `shutter_180_v251.ram_patches.json`
 
-### Step 3: Package Slot 2 RAM-Only SD Card / 打包 Slot 2 启动卡
+### Step 3: Build External Packager & Package Slot 2 RAM-Only SD Card / 编译外部打包器并打包 Slot 2 启动卡
 
-Install or build a `fujimod-recovery` SD-boot v1 packager from upstream [`justjake/fujimod`](https://github.com/justjake/fujimod) (note: upstream `fujimod` is licensed separately under GPL-2.0 and invoked externally as a standalone CLI binary), then run:
+`build.py --sd-card --packager` invokes an external `fujimod-recovery` CLI binary with the contract `<packager> sd-boot-v1-startup <recipe.json> <GXUP0006.DAT> <out_dir> [--ram-patches <patch.json>]` (emitting only `ffboot.bin` and `marble_init.bin`). Because upstream [`justjake/fujimod`](https://github.com/justjake/fujimod)'s built-in `fujimod-sd-card` CLI only looks up bundled catalog IDs (`Recipe::bundled`) rather than external recipe JSON paths, build a minimal external wrapper binary inside your own local clone of `justjake/fujimod` first (note: upstream `fujimod` is licensed separately under GPL-2.0-only, is not bundled in this repository, and is invoked externally as a standalone subprocess):
+
+1. Clone upstream `justjake/fujimod` outside `open-gfx100ii` (verified compatible with commit `98e18fe`):
+
+```bash
+git clone https://github.com/justjake/fujimod.git
+```
+
+2. Save the minimal wrapper below as `fujimod/crates/recovery/src/bin/gfx100ii-sd-card.rs` (for local compilation inside your `justjake/fujimod` workspace under its upstream license):
+
+```rust
+use fujimod_recovery::ram_patch::RamPatches;
+use fujimod_recovery::{Recipe, StartupOptions, StartupStop};
+use std::{env, fs, path::PathBuf};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.len() < 4 || args[0] != "sd-boot-v1-startup" {
+        return Err(
+            "Usage: gfx100ii-sd-card sd-boot-v1-startup <recipe.json> <GXUP0006.DAT> <out_dir> [--ram-patches <file>]"
+                .into(),
+        );
+    }
+    let recipe_path = &args[1];
+    let dat_path = &args[2];
+    let out_dir = PathBuf::from(&args[3]);
+    let mut ram_patches_path: Option<PathBuf> = None;
+    let mut i = 4;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--ram-patches" => {
+                i += 1;
+                ram_patches_path = Some(PathBuf::from(
+                    args.get(i).ok_or("missing --ram-patches path")?,
+                ));
+            }
+            other => return Err(format!("unknown flag: {other}").into()),
+        }
+        i += 1;
+    }
+
+    let recipe: Recipe = serde_json::from_str(&fs::read_to_string(recipe_path)?)?;
+    let source = fs::read(dat_path)?;
+    let options = StartupOptions {
+        stop: StartupStop::Continue,
+        ..StartupOptions::default()
+    };
+    let files = if let Some(patches_path) = &ram_patches_path {
+        let patches = RamPatches::read(patches_path)?;
+        recipe.build_startup_with_ram_patches(&source, options, &patches)?
+    } else {
+        recipe.build_startup_with_options(&source, options)?
+    };
+
+    if out_dir.exists() {
+        return Err(format!("output directory already exists: {}", out_dir.display()).into());
+    }
+    fs::create_dir_all(&out_dir)?;
+    for file in files
+        .into_iter()
+        .filter(|f| !f.name.eq_ignore_ascii_case(&recipe.update_filename))
+    {
+        fs::write(out_dir.join(&file.name), &file.bytes)?;
+    }
+    Ok(())
+}
+```
+
+3. Compile only the lightweight `fujimod-recovery` crate (Rust `>= 1.88`; works on macOS, Linux, and Windows):
+
+```bash
+cd fujimod
+cargo build --release -p fujimod-recovery --bin gfx100ii-sd-card
+```
+
+This produces `fujimod/target/release/gfx100ii-sd-card` (`gfx100ii-sd-card.exe` on Windows). *(If upstream `main` later changes `Recipe` / `fujimod_recovery` APIs, check out verified commit `98e18fe` in `fujimod` and rebuild.)*
+
+4. Return to `open-gfx100ii` and package your Slot 2 SD card files:
 
 ```bash
 # Package the unified R3 4-in-1 Video Quartet (v2.50 — all 4 features on ONE SD card)
 python3 build.py --target r3 --firmware-dir firmware --out-dir build \
-  --sd-card --packager /path/to/gfx100ii-sd-card --zip
+  --sd-card --packager ../fujimod/target/release/gfx100ii-sd-card --zip
 
 # Or package standalone 30 fps Fast Waveform (supports both v2.50 and v2.51)
 python3 build.py --target fast-waveform --fw-version 2.50 --firmware-dir firmware --out-dir build \
-  --sd-card --packager /path/to/gfx100ii-sd-card --zip
+  --sd-card --packager ../fujimod/target/release/gfx100ii-sd-card --zip
 ```
 
 This automatically verifies that `ffboot.bin` differs from stock by **0 unapproved bytes** and `marble_init.bin` updates **only** its 4-byte `CRC32`, then outputs `build/sd-card-<target>-v250/` (or `v251`) containing:
@@ -117,10 +196,13 @@ This automatically verifies that `ffboot.bin` differs from stock by **0 unapprov
 
 ### Step 4: Boot on GFX100 II (Slot 2 Only) / 相机实机启动方法
 
-1. Format an SD card as **FAT32** (or use an existing FAT32 card) and copy **`ffboot.bin`** and **`marble_init.bin`** to the **root directory**.
-2. Insert the SD card into **Slot 2** of a GFX100 II running matching stock firmware (`v2.50` for R3 4-in-1 Quartet; `v2.50` or `v2.51` for standalone modules).
-3. With the camera powered off, **press and hold the Rear Command Dial + `AF-ON`**, then switch the camera **ON**.
-4. Release the buttons once the camera boots. All four Video Quartet features (Open Gate 24P, 8K→4K Oversampling, 180° Shutter Follow, and **30 fps Fast Waveform**) are now active in RAM on one card until power-off!
+1. Prepare an SD card formatted as **MBR + FAT32** (the XP5 early bootloader **cannot** boot from **exFAT** or **GPT**):
+   - **`≤ 32 GB` SDHC card (easiest)**: Format natively as **MBR + FAT32** (`MS-DOS (FAT)` + `Master Boot Record` on macOS Disk Utility, or `FAT32` on Windows/Linux).
+   - **`> 32 GB` SDXC card (64 GB / 128 GB / 256 GB+)**: Ships as exFAT; create a **`≤ 32 GB` (e.g. 16 GB) primary MBR FAT32 partition** (using native `diskutil partitionDisk ... MBR FAT32 GFXBOOT 16G Free %noformat% R` on macOS, `diskpart` `convert mbr` + `create partition primary size=16384` + `format fs=fat32 quick` on Windows, or `parted` + `mkfs.vfat -F 32` on Linux). *To restore full capacity later, simply format the card inside the camera.*
+2. Copy **`ffboot.bin`** and **`marble_init.bin`** directly to the **root directory** of the FAT32 partition (not inside a subfolder), verify checksums, and safely eject.
+3. Switch the camera **OFF**, **remove and reinsert the battery** (critical if `HIGH PERFORMANCE` / `QUICK START` sleep mode is enabled!), and insert the SD card into **Slot 2** (SD slot, not Slot 1 CFexpress) on a GFX100 II running matching stock firmware (`v2.50` for R3 4-in-1 Quartet; `v2.50` or `v2.51` for standalone modules).
+4. **Press and hold the Rear Command Dial (click inward) + `AF-ON`**, then switch the camera **ON**.
+5. Release the buttons once the switch is ON. All four Video Quartet features (Open Gate 24P, 8K→4K Oversampling, 180° Shutter Follow, and **30 fps Fast Waveform**) are now active in RAM on one card until power-off!
 
 ---
 
@@ -189,6 +271,7 @@ GFX_FIRMWARE_DIR=./firmware python3 -m unittest discover -s tests -v
 open-gfx100ii/
 ├── build.py                         # One-command local synthesis & optional Slot 2 SD packaging CLI
 ├── ACHIEVEMENTS.md                  # Dedicated showcase of verified breakthroughs & specs
+├── DEPLOY_PROMPT.md                 # Copy-paste AI Agent guided deployment prompt (CN)
 ├── README.md                        # Bilingual documentation (this file)
 ├── LICENSE                          # GNU General Public License v3.0
 ├── requirements.txt                 # Python dependencies
