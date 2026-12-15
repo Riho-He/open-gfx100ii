@@ -1,4 +1,4 @@
-"""Clean-room builder for GFX100 II v2.50 True Open Gate 4:3 (3840x2880 @ 23.98P / 24.00P).
+"""Clean-room builder for GFX100 II v2.50/v2.51 True Open Gate 4:3 (3840x2880 @ 23.98P / 24.00P).
 
 Rewires the `35mm 4.8K 3:2` menu slot (`movie_size = 15`, `movie_aspect = 1`) into true
 full-sensor 4:3 Open Gate (`3840x2880`, 23.98P & 24.00P at 0.000 ppm dual-HTS sensor timing,
@@ -6,7 +6,7 @@ zero S1/AF-ON FOV jump, full PDAF, native Section 6 in-camera playback).
 
 ZERO copyrighted vendor data is stored in this repository: all reference sensor/ISP/PDAF
 configuration parameters are read dynamically at build time from the user's locally supplied
-official Fujifilm `GXUP0006.DAT` (GFX100 II v2.50) and `GXUP0009.DAT` (GFX ETERNA 55 v1.10).
+official Fujifilm `GXUP0006.DAT` (GFX100 II v2.50/v2.51) and `GXUP0009.DAT` (GFX ETERNA 55 v1.10).
 """
 
 from __future__ import annotations
@@ -45,19 +45,15 @@ from .aarch64 import (
     validate_cave_instructions,
 )
 from .firmware_dat import FirmwareImage
+from .video_layout import video_layout
 
-SEC5_HOOK_ADDR = 0x015D71FC
-SEC5_LOADER_TARGET = 0x0158F288
-SEC6_HOOK_ADDR = 0x015D73AC
-SEC6_LOADER_TARGET = 0x0158F478
-
-# GFX100 II v2.50 Section 4 tables
+# GFX100 II v2.50/v2.51 Section 4 tables
 GEOMETRY_TABLE = 0x01B32450
 DIM_WIDTH_TABLE = 0x01C7A220
 DIM_HEIGHT_TABLE = 0x01C7A778
 CODEC_TABLE = 0x01C7E638
 
-# GFX100 II v2.50 Section 5 tables
+# GFX100 II v2.50/v2.51 Section 5 tables
 CCD_SENSOR_MODE_TBL = 0x03843070
 PROF_T1A = 0x03855D50
 PROF_T1B = 0x03856650
@@ -99,10 +95,9 @@ def build_opengate_24p(
     version: str = "2.50",
 ) -> Tuple[List[dict], List[Tuple[int, int, str]], dict]:
     """Synthesize standalone Section 4 RAM patch words for Open Gate 3840x2880 (23.98P & 24.00P)."""
-    if version != "2.50":
-        raise ValueError(
-            f"Open Gate 24P currently targets GFX100 II v2.50 only (requested v{version})."
-        )
+    layout = video_layout(gfx, version)
+    af_hook = layout.af_box_sec4_hook
+    lv_hook = layout.og_asp_hook
 
     # Read reference PDAF & ISP geometry structs dynamically from user's local GXUP0009.DAT
     et_5190 = et.unpack("<4i", ET_TBL_5190 + 0x07 * 16)
@@ -181,11 +176,11 @@ def build_opengate_24p(
         (enc_ldr_w_uimm(2, 1, 0x13C), "ldr w2, [x1, #0x13c]"),
         (enc_cmp_w_imm(2, 15), "cmp w2, #0xf"),
         (enc_bcond(stub_lv_asp + 0x18, lv_orig, 1), f"b.ne #{lv_orig:#x}"),
-        (enc_b(stub_lv_asp + 0x1C, 0x015EA100), "b #0x15ea100"),
+        (enc_b(stub_lv_asp + 0x1C, layout.asp_4_3_target), f"b #{layout.asp_4_3_target:#x}"),
         (enc_movz_w(1, 2), "mov w1, #2"),
-        (enc_b(stub_lv_asp + 0x24, 0x015EA0CC), "b #0x15ea0cc"),
+        (enc_b(stub_lv_asp + 0x24, lv_hook + 4), f"b #{lv_hook + 4:#x}"),
     ], "stub_lv_asp")
-    add_sec4_insn(0x015EA0C8, "mov w1, #2", enc_b(0x015EA0C8, stub_lv_asp), f"b #{stub_lv_asp:#x}", "lv_asp_hook")
+    add_sec4_insn(lv_hook, "mov w1, #2", enc_b(lv_hook, stub_lv_asp), f"b #{stub_lv_asp:#x}", "lv_asp_hook")
 
     stub_afbox1 = pre_pc
     af1_done = stub_afbox1 + 10 * 4
@@ -205,8 +200,8 @@ def build_opengate_24p(
     ], "stub_afbox1")
     add_sec5_insn(0x0313F1A0, "mov w21, w5", enc_b(0x0313F1A0, stub_afbox1), f"b #{stub_afbox1:#x}", "afbox1_hook")
 
-    orig_ubfiz_x21 = gfx.unpack("<I", 0x015E8164)[0]
-    assert disasm_one(0x015E8164, orig_ubfiz_x21) == "ubfiz x21, x21, #4, #0x20"
+    orig_ubfiz_x21 = gfx.unpack("<I", af_hook)[0]
+    assert disasm_one(af_hook, orig_ubfiz_x21) == "ubfiz x21, x21, #4, #0x20"
     stub_afbox2 = pre_pc
     af2_done = stub_afbox2 + 10 * 4
     pre_pc = emit_cave_insns(stub_afbox2, [
@@ -221,9 +216,9 @@ def build_opengate_24p(
         (enc_bcond(stub_afbox2 + 0x20, af2_done, 1), f"b.ne #{af2_done:#x}"),
         (enc_movz_w(21, 0), "mov w21, #0"),
         (orig_ubfiz_x21, "ubfiz x21, x21, #4, #0x20"),
-        (enc_b(stub_afbox2 + 0x2C, 0x015E8168), "b #0x15e8168"),
+        (enc_b(stub_afbox2 + 0x2C, af_hook + 4), f"b #{af_hook + 4:#x}"),
     ], "stub_afbox2")
-    add_sec4_insn(0x015E8164, "ubfiz x21, x21, #4, #0x20", enc_b(0x015E8164, stub_afbox2), f"b #{stub_afbox2:#x}", "afbox2_hook")
+    add_sec4_insn(af_hook, "ubfiz x21, x21, #4, #0x20", enc_b(af_hook, stub_afbox2), f"b #{stub_afbox2:#x}", "afbox2_hook")
     assert pre_pc <= TRAMPOLINE_ADDR
 
     # B. Dual-HTS 24.000P / 23.976P sensor timing (0.000 ppm) + SPI bank 46 + profile 60
@@ -332,15 +327,19 @@ def build_opengate_24p(
         (0x069F60DC, (2880 << 16) | 3840, "sec6.069f60dc"),
         (0x069F7118, (2880 << 16) | 3840, "sec6.069f7118"),
     ]
+    stock_size = (3184 << 16) | 4776
+    for (addr, _, label), expected in zip(sec6_pairs, (enc_movz_w(0, 1), stock_size, stock_size), strict=True):
+        if gfx.unpack("<I", addr)[0] != expected:
+            raise ValueError(f"Unexpected playback word at {label}")
     emit_cave_insns(
         sec6_tramp_addr,
-        build_trampoline_words(sec6_tramp_addr, SEC6_LOADER_TARGET, sec6_tbl_addr),
+        build_trampoline_words(sec6_tramp_addr, layout.sec6_loader_target, sec6_tbl_addr),
         "sec6_tramp",
     )
     add_sec4_insn(
-        SEC6_HOOK_ADDR,
-        f"bl #{SEC6_LOADER_TARGET:#x}",
-        enc_bl(SEC6_HOOK_ADDR, sec6_tramp_addr),
+        layout.sec6_hook_addr,
+        f"bl #{layout.sec6_loader_target:#x}",
+        enc_bl(layout.sec6_hook_addr, sec6_tramp_addr),
         f"bl #{sec6_tramp_addr:#x}",
         "sec6_hook",
     )
@@ -572,14 +571,14 @@ def build_opengate_24p(
     # Emit Section 5 post-decompress trampoline + table
     tramp_end = emit_cave_insns(
         TRAMPOLINE_ADDR,
-        build_trampoline_words(TRAMPOLINE_ADDR, SEC5_LOADER_TARGET, TRAMPOLINE_TABLE),
+        build_trampoline_words(TRAMPOLINE_ADDR, layout.sec5_loader_target, TRAMPOLINE_TABLE),
         "sec5_tramp",
     )
     assert tramp_end == TRAMPOLINE_TABLE
     add_sec4_insn(
-        SEC5_HOOK_ADDR,
-        f"bl #{SEC5_LOADER_TARGET:#x}",
-        enc_bl(SEC5_HOOK_ADDR, TRAMPOLINE_ADDR),
+        layout.sec5_hook_addr,
+        f"bl #{layout.sec5_loader_target:#x}",
+        enc_bl(layout.sec5_hook_addr, TRAMPOLINE_ADDR),
         f"bl #{TRAMPOLINE_ADDR:#x}",
         "sec5_loader_hook",
     )

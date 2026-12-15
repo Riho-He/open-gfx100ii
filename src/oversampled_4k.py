@@ -12,7 +12,6 @@ Zero vendor binaries embedded; operates purely on the user's locally supplied of
 from __future__ import annotations
 
 import struct
-from dataclasses import dataclass
 from typing import Dict, List, Tuple
 
 from .aarch64 import (
@@ -39,6 +38,7 @@ from .aarch64 import (
     validate_cave_instructions,
 )
 from .firmware_dat import FirmwareImage
+from .video_layout import video_layout
 
 # Shared DRAM globals (identical in v2.50 & v2.51)
 DRAM_MODE_ADDR = 0x0297C028        # 0x2D == Movie
@@ -60,44 +60,9 @@ FOV_PREMISTA_STD = 0x03302C5C      # `mov w0, #3`    -> `#8`    (row 8  = 1.5167
 AF_BOX_SEC5_HOOK = 0x0313F1A0      # `mov w21, w5` inside 0x0313F16C
 
 
-@dataclass(frozen=True)
-class VersionLayout:
-    version: str
-    tag: str
-    sec5_hook_addr: int
-    sec5_loader_target: int
-    asp_hook_addr: int
-    asp_16_9_target: int
-    af_box_sec4_hook: int
-
-
-LAYOUTS: Dict[str, VersionLayout] = {
-    "2.50": VersionLayout(
-        version="2.50",
-        tag="v250",
-        sec5_hook_addr=0x015D71FC,
-        sec5_loader_target=0x0158F288,
-        asp_hook_addr=0x015EA0EC,
-        asp_16_9_target=0x015EA114,
-        af_box_sec4_hook=0x015E8164,
-    ),
-    "2.51": VersionLayout(
-        version="2.51",
-        tag="v251",
-        sec5_hook_addr=0x015D7204,
-        sec5_loader_target=0x0158F290,
-        asp_hook_addr=0x015EA0F4,
-        asp_16_9_target=0x015EA11C,
-        af_box_sec4_hook=0x015E816C,
-    ),
-}
-
-
 def build_oversampled_4k(gfx: FirmwareImage, version: str) -> Tuple[List[dict], List[Tuple[int, int, str]], dict]:
     """Synthesize standalone Section 4 RAM patch words for `8K 1x1 -> 4K 30P`."""
-    if version not in LAYOUTS:
-        raise ValueError(f"Unsupported firmware version for oversampled-4k: {version}")
-    layout = LAYOUTS[version]
+    layout = video_layout(gfx, version)
     sec4_map: Dict[int, Tuple[int, int, str]] = {}
     sec5_map: Dict[int, Tuple[int, int, str]] = {}
 

@@ -56,6 +56,13 @@ SUPPORTED_FIRMWARES: Dict[str, FirmwareSpec] = {
                 init_bytes=0x0158C000,
                 expected_sha256="e24ab1925328fd70830dc91229fb1eee22ed2b1a8e2f8caf63bb9e0bdd320c8e",
             ),
+            StreamSpec(
+                name="stream_02",
+                dat_offset=0x015802BC,
+                base_va=0x05FB7000,
+                init_bytes=0x00EB6000,
+                expected_sha256="f0b1d799db0a64723599753e48b5fb7f836b487f354cf533bd813eeaa5c1f9ec",
+            ),
         ),
     ),
     "gfx100ii-2.51": FirmwareSpec(
@@ -78,6 +85,13 @@ SUPPORTED_FIRMWARES: Dict[str, FirmwareSpec] = {
                 base_va=0x02D13000,
                 init_bytes=0x0158C000,
                 expected_sha256="7a2f7ad88cfa90c6ed5f0cd4ba00d5f86d32d84abaa1734d7efbea6ed1963789",
+            ),
+            StreamSpec(
+                name="stream_02",
+                dat_offset=0x015802BC,
+                base_va=0x05FB7000,
+                init_bytes=0x00EB6000,
+                expected_sha256="526ea7349ab7b3fa401e205c8c5b72df8bb39aa6dd155479ee01c530bc3c4146",
             ),
         ),
     ),

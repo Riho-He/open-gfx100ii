@@ -74,6 +74,7 @@ REQUIRED_FILES = (
     "src/aarch64.py",
     "src/firmware_dat.py",
     "src/opengate_24p.py",
+    "src/video_layout.py",
     "src/oversampled_4k.py",
     "src/shutter_180/follow.S",
     "src/shutter_180/builder.py",

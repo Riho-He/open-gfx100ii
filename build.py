@@ -16,7 +16,7 @@ Examples:
   # Build all v2.50 standalone manifests + R2 Trio + R3 4-in-1 Quartet:
   python3 build.py --target all --fw-version 2.50 --firmware-dir firmware --out-dir build
 
-  # Build v2.51 standalone manifests (8K->4K + 180° Shutter + 30 fps Fast Waveform):
+  # Build all v2.51 manifests including Open Gate, R2 and R3 (ETERNA DAT required):
   python3 build.py --target all --fw-version 2.51 --firmware-dir firmware --out-dir build
 
   # Package verified 4-in-1 Slot 2 SD card files using external `fujimod` packager:
@@ -60,6 +60,8 @@ def _write_manifest(out_path: Path, words: List[dict]) -> str:
 
 
 def run_build(args: argparse.Namespace) -> dict:
+    if not __debug__:
+        raise RuntimeError("Build checks require Python without -O or PYTHONOPTIMIZE")
     fw_ver: str = args.fw_version
     fw_key = f"gfx100ii-{fw_ver}"
     tag = "v" + fw_ver.replace(".", "")
@@ -73,17 +75,8 @@ def run_build(args: argparse.Namespace) -> dict:
     eterna_dat = Path(args.eterna_dat).resolve() if args.eterna_dat else None
 
     target: str = args.target
-    if fw_ver == "2.51" and target in ("opengate-24p", "r2", "r3"):
-        raise ValueError(
-            f"Target `{target}` currently supports GFX100 II v2.50 only. "
-            "On v2.51, use `--target fast-waveform`, `--target oversampled-4k`, "
-            "`--target shutter-180`, or `--target all`."
-        )
-
     if target == "all":
-        targets = ["oversampled-4k", "shutter-180", "fast-waveform"]
-        if fw_ver == "2.50":
-            targets = ["opengate-24p", "oversampled-4k", "shutter-180", "fast-waveform", "r2", "r3"]
+        targets = ["opengate-24p", "oversampled-4k", "shutter-180", "fast-waveform", "r2", "r3"]
     else:
         targets = [target]
 

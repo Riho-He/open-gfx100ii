@@ -175,6 +175,12 @@ class TestOptionalEndToEndBuild(unittest.TestCase):
                 "6911932bd6242a64bb56cfe91c78cf92d095a7dbda6e907861e525e83f6c975b",
             )
 
+            self.check_video_targets(receipt_250, (
+                "a3f9525cbe9442ef1ebd96dc5f6ba2996addadcd8a9e1aa74ee12aec759e9dfa",
+                "8323d9e859eb7656d001cc8cc58c93d6009db68adb0bbc0ae6b48b19c84f26b1",
+                "f8ac9e6f507a55a939832c8e1176fa21fd1daf42ccc485b8e2b12f470703f01b",
+            ))
+
             if (fw_dir / "GFX100II_v2.51_GXUP0006.DAT").is_file():
                 receipt_251 = cli.run_build(
                     cli.build_arg_parser().parse_args(
@@ -192,13 +198,25 @@ class TestOptionalEndToEndBuild(unittest.TestCase):
                 )
                 self.assertEqual(
                     set(receipt_251["manifests"].keys()),
-                    {"oversampled-4k", "shutter-180", "fast-waveform"},
+                    set(receipt_250["manifests"]),
                 )
                 self.assertEqual(receipt_251["manifests"]["fast-waveform"]["words"], 45)
                 self.assertEqual(
                     receipt_251["manifests"]["fast-waveform"]["sha256"],
                     "ec6170dd75b9bc3e853d18190f34e92e2a37f0473f90924c3174aadbb1ea8441",
                 )
+                self.check_video_targets(receipt_251, (
+                    "df2d3e3a64c187980833c77ea7bd9c7c49061e67dd36a8098174c47bc0ead887",
+                    "9f93c9ec43f12a6d1367c58f81592e7b32e84f3a2efa9deb4b070f7f224af47c",
+                    "c83a6b0970c34a8d5bd3ba09903af53cc6e3beec76506e8bf641a8a18f8b6315",
+                ))
+
+    def check_video_targets(self, receipt, digests):
+        self.assertIsNotNone(receipt["eterna_dat"])
+        for key, digest in zip(("opengate-24p", "r2", "r3"), digests, strict=True):
+            item = receipt["manifests"][key]
+            self.assertEqual(item["version"], receipt["firmware_version"])
+            self.assertEqual(item["sha256"], digest, key)
 
 
 if __name__ == "__main__":

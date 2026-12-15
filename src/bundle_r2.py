@@ -1,7 +1,7 @@
 """Clean-room R2 Video Trio merger & byte-exact Slot 2 SD card packaging auditor.
 
-Combines all three real-camera-verified modules into a single zero-conflict RAM-only manifest
-for GFX100 II v2.50:
+Combines the three video modules into a single zero-conflict RAM-only manifest
+for GFX100 II v2.50 and v2.51:
   1. `opengate-24p`   (3840x2880 4:3 Open Gate @ 23.98P & 24.00P, 0.000 ppm dual-HTS, PDAF, playback)
   2. `oversampled-4k` (7680x4320 1x1 -> 3840x2160 2.000x hardware RZL2 oversampling @ 23.98..29.97P)
   3. `shutter-180`    (reload-safe 180-degree shutter speed auto-follow in Movie S/M manual mode)
@@ -53,6 +53,7 @@ from .fast_waveform.builder import (
 )
 from .firmware_dat import FirmwareImage, sha256_file
 from .opengate_24p import build_opengate_24p
+from .video_layout import video_layout
 from .shutter_180.builder import STATE_VA as SHUTTER_STATE_VA
 from .shutter_180.builder import build_shutter_180
 
@@ -69,12 +70,7 @@ def build_r2_video_trio(
     version: str = "2.50",
 ) -> Tuple[List[dict], List[Tuple[int, int, str]], dict]:
     """Synthesize the merged R2 Video Trio RAM patch manifest with ironclad non-regression checks."""
-    if version != "2.50":
-        raise ValueError(
-            f"The merged R2 Video Trio targets GFX100 II v2.50 (requested v{version}). "
-            "For v2.51, build `oversampled-4k` or `shutter-180` individually."
-        )
-
+    layout = video_layout(gfx, version)
     og_words, _og_sec5, _og_meta = build_opengate_24p(gfx, et, version=version)
     os4k_words, _os4k_sec5, _os4k_meta = os4k.build_oversampled_4k(gfx, version=version)
     sh_words, _sh_meta = build_shutter_180(gfx, version=version)
@@ -154,11 +150,11 @@ def build_r2_video_trio(
         (enc_ldr_w_uimm(3, 2, 0x13C), "ldr w3, [x2, #0x13c]"),
         (enc_cmp_w_imm(3, 16), "cmp w3, #0x10"),
         (enc_bcond(s_asp + 0x18, s_asp_orig, 1), f"b.ne #{s_asp_orig:#x}"),
-        (enc_b(s_asp + 0x1C, 0x015EA114), "b #0x15ea114"),
+        (enc_b(s_asp + 0x1C, layout.asp_16_9_target), f"b #{layout.asp_16_9_target:#x}"),
         (enc_movz_w(1, 9), "mov w1, #9"),
-        (enc_b(s_asp + 0x24, 0x015EA0F0), "b #0x15ea0f0"),
+        (enc_b(s_asp + 0x24, layout.asp_hook_addr + 4), f"b #{layout.asp_hook_addr + 4:#x}"),
     ], "os4k_asp")
-    asp_hook = 0x015EA0EC
+    asp_hook = layout.asp_hook_addr
     assert asp_hook not in word_map
     asp_old = gfx.unpack("<I", asp_hook)[0]
     assert disasm_one(asp_hook, asp_old) == "mov w1, #9"
@@ -208,7 +204,7 @@ def build_r2_video_trio(
         (enc_bcond(s_af4 + 0x20, s_af4_done, 1), f"b.ne #{s_af4_done:#x}"),
         (enc_movz_w(21, 2), "mov w21, #2"),
         (enc_ubfiz_x(21, 21, 4, 32), "ubfiz x21, x21, #4, #0x20"),
-        (enc_b(s_af4 + 0x2C, 0x015E8168), "b #0x15e8168"),
+        (enc_b(s_af4 + 0x2C, layout.af_box_sec4_hook + 4), f"b #{layout.af_box_sec4_hook + 4:#x}"),
     ], "os4k_af4")
 
     cave_end_used = pc
@@ -313,12 +309,6 @@ def build_r3_video_quartet(
     R2 bit-identical, preserves `w19` (`load_section5` return status) and the 32-byte Section 5
     Waveform fingerprint guard, and leaves 552 B of Section 4 cave RAM free.
     """
-    if version != "2.50":
-        raise ValueError(
-            f"The merged R3 Video Quartet targets GFX100 II v2.50 (requested v{version}). "
-            "For v2.51, build `fast-waveform`, `oversampled-4k`, or `shutter-180` individually."
-        )
-
     r2_words, os4k_sec5_pairs, r2_meta = build_r2_video_trio(gfx, et, version=version)
     fw_words, fw_meta = build_fast_waveform_tail(gfx, version=version, wave_ms=wave_ms)
 
@@ -384,11 +374,10 @@ def build_r3_video_quartet(
 
 def derive_slot2_recipe(base_recipe: Path, gfx: FirmwareImage, version: str) -> bytes:
     """Return a Slot 2 boot recipe JSON matching `version` (deriving v2.51 Section 4 hashes cleanly)."""
+    video_layout(gfx, version)
     raw = base_recipe.read_bytes()
     if version == "2.50":
         return raw
-    if version != "2.51":
-        raise ValueError(f"Unsupported firmware version for Slot 2 boot recipe: {version}")
 
     data = json.loads(raw.decode("utf-8"))
     stream00 = next(st for st in gfx.spec.streams if st.name == "stream_00")

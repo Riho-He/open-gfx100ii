@@ -6,6 +6,7 @@
 
 > **FUJIFILM GFX100 II 开源纯内存（RAM-Only / Slot 2）机身增强项目。**  
 > **v0.2.0「四合一视频与监看套装（`r3`）」**：单张 Slot 2 SD 卡零冲突共存运行 **真 4:3 Open Gate 24P**、**真 8K `1×1` 无跳行硬件超采 4K 30P**、**180° 快门角自动跟随**、**30 帧高刷波形图（`30 ms`）**。  
+> **固件支持**：`v2.50` 全套已实机验证；`v2.51` 已完成全套（含 Open Gate / R2 / R3）移植，目前处于**验证状态（双版本 Unicorn 模拟器仿真与逐字节审计已通过，待实机测试）**。  
 > **全程不刷写主板 NOR Flash 与 NVRAM，关机拔卡即 100% 恢复原厂固件。**
 >
 > 🤖 **不懂命令行？** → [**复制 AI Agent 一键陪跑部署提示词（`DEPLOY_PROMPT.md`）**](./DEPLOY_PROMPT.md)  
@@ -17,17 +18,17 @@
 
 | 模块 | 借用的原厂档位 | 实际成像 CMOS 与画幅 | 实机验证输出能力 | 支持固件 | 状态 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **真 4:3 Open Gate 24P**<br>(`opengate-24p`) | **替换 `35mm (4.8K 3:2)` 下的 `23.98P / 24.00P`**<br>*（菜单名称保持不变）* | **GF `1.00×` 满幅中画幅**<br>`43.3 × 32.5 mm` / **`1,407 mm²`**<br>（占完整 GFX 4:3 的 **97.8%**，全画幅 3:2 的 **1.63 倍**，等效 35mm `≈ 0.80×`） | 真 **`3840×2880`（4:3）** `23.98P & 24.00P`（双 HTS `0.000 ppm`）、全相位对焦（PDAF）、半按快门 / `AF-ON` 零视角跳变、机内原生回放、ProRes HQ/422/LT | `v2.50` | **实机已验** |
+| **真 4:3 Open Gate 24P**<br>(`opengate-24p`) | **替换 `35mm (4.8K 3:2)` 下的 `23.98P / 24.00P`**<br>*（菜单名称保持不变）* | **GF `1.00×` 满幅中画幅**<br>`43.3 × 32.5 mm` / **`1,407 mm²`**<br>（占完整 GFX 4:3 的 **97.8%**，全画幅 3:2 的 **1.63 倍**，等效 35mm `≈ 0.80×`） | 真 **`3840×2880`（4:3）** `23.98P & 24.00P`（双 HTS `0.000 ppm`）、全相位对焦（PDAF）、半按快门 / `AF-ON` 零视角跳变、机内原生回放、ProRes HQ/422/LT | `v2.50` / `v2.51` | **`v2.50` 实机已验**<br>`v2.51` 验证中（模拟器已过，待实机） |
 | **真 8K `1×1` 超采 4K**<br>(`oversampled-4k`) | **替换 `Premista (5.4K 17:9)` 下的 `23.98–29.97P`**<br>*（菜单名称保持不变）* | **APS-H 画幅** — **GF `1.52×`**（`1.5167×`）<br>`28.9 × 16.2 mm` / **`469 mm²`**（对角线 `33.1 mm`）<br>（等效 35mm **`1.25×`**，比 Super35 大 **35%**、比 APS-C 大 **51%**） | 直接驱动原厂 `SPI 12` **`7680×4320` `1×1`** 全像素无跳行读出 → XP5 **RZL2** 硬件精确 `2.000×` 整数超采 → **`3840×2160`**（`23.98 / 24 / 25 / 29.97P`），支持 **H.265 4:2:2 10-bit** 与 **ProRes**，机内原生 4K 回放 | `v2.50`、`v2.51` | **实机已验** |
 | **180° 快门角自动跟随**<br>(`shutter-180`) | **不占任何分辨率档位**<br>（视频 **S / M** 手动快门全局生效，需关高频防频闪与高速录像） | 所有原厂与补丁视频模式通用 | 切换帧率自动联动 **180° 快门**（`23.98/24→1/48`、`25→1/50`、`29.97→1/60`、`50→1/100`、`59.94→1/120`）；支持拨盘手动覆盖；借助易失内存（`0x01DF5FFC`）跨菜单重载不回退 | `v2.50`、`v2.51` | **实机已验** |
-| **30 帧高刷波形图**<br>(`fast-waveform`) | **不占任何拍摄档位**<br>（沿用原厂白色波形图菜单，无新增开关或文字改动） | 所有原厂与补丁视频模式通用<br>*（仅加速白色 Waveform；Parade 与 Vectorscope 维持原厂 `200 ms`）* | 将刷新间隔从原厂 **`200 ms`（约 5 帧）** 缩短至 **`30 ms`（最高 30 帧** — 30/60 Hz 输入 `30 帧`、24 Hz 输入 `24 帧`，**原厂 6 倍**）；完整保留原厂 4 布局、17 项计算参数、忙保护、资源失败重试、32 位计时跨零、OFF 旁路与 32 字节启动指纹防误写（`0` 浮点/SIMD） | `v2.50`（实机）<br>`v2.51`（离线已验） | **实机已验** (`v2.50`) |
-| **R3 四合一单卡套装**<br>(`r3`，默认推荐) | **以上 4 项同时运行在单张 Slot 2 SD 卡上**<br>其余所有原厂档位 100% 保持原样 | Open Gate 4:3 + APS-H 8K→4K + 180° 快门 + 30 帧波形图同卡共存 | Section 4 空洞共占 `908` 字（仍余 `552 B` 空闲），`0` 浮点/SIMD 指令，`0` 字节 NOR/NVRAM 写入，全 4 模块 Unicorn 仿真 + 逐字节 SD 卡审计通过 | `v2.50` | **实机已验** |
+| **30 帧高刷波形图**<br>(`fast-waveform`) | **不占任何拍摄档位**<br>（沿用原厂白色波形图菜单，无新增开关或文字改动） | 所有原厂与补丁视频模式通用<br>*（仅加速白色 Waveform；Parade 与 Vectorscope 维持原厂 `200 ms`）* | 将刷新间隔从原厂 **`200 ms`（约 5 帧）** 缩短至 **`30 ms`（最高 30 帧** — 30/60 Hz 输入 `30 帧`、24 Hz 输入 `24 帧`，**原厂 6 倍**）；完整保留原厂 4 布局、17 项计算参数、忙保护、资源失败重试、32 位计时跨零、OFF 旁路与 32 字节启动指纹防误写（`0` 浮点/SIMD） | `v2.50` / `v2.51` | **`v2.50` 实机已验**<br>`v2.51` 验证中（模拟器已过，待实机） |
+| **R3 四合一单卡套装**<br>(`r3`，默认推荐) | **以上 4 项同时运行在单张 Slot 2 SD 卡上**<br>其余所有原厂档位 100% 保持原样 | Open Gate 4:3 + APS-H 8K→4K + 180° 快门 + 30 帧波形图同卡共存 | Section 4 空洞共占 `908` 字（仍余 `552 B` 空闲），`0` 浮点/SIMD 指令，`0` 字节 NOR/NVRAM 写入，全 4 模块 Unicorn 仿真 + 逐字节 SD 卡审计通过 | `v2.50` / `v2.51` | **`v2.50` 实机已验**<br>`v2.51` 验证中（模拟器已过，待实机） |
 
 > **为什么相机菜单里没有改名？**  
 > 为了保持极简并 100% 兼容相机所有语言菜单，补丁**不会改动原厂菜单文字**，而是借用了两个日常极少使用的电影裁切档位（`35mm 4.8K 3:2` 与 `Premista 5.4K`）。所有常用原厂模式——**`8K`、`DCI 8K`、`4K HQ`、`4K`、`DCI 4K`、`FHD`** 及**全部拍照模式**——**100% 原封不动**。具体选法见下方[实机操作与档位速查](#2-实机操作与档位速查)。
 >
-> **需要独立单功能卡或 `v2.51` 固件支持？**  
-> 默认 `--target r3` 会将 4 项能力合并到单张 `v2.50` 启动卡上；你也可以单独构建 **`fast-waveform`**（30 帧波形图）、**`oversampled-4k`**（8K 超采 4K）或 **`shutter-180`**（180° 快门跟随）独立卡包（均同时支持 **`v2.50`** 与 **`v2.51`**，且**不需要** `ETERNA_GXUP0009.DAT`），或构建上一代三合一包 `--target r2`（`v2.50`）。
+> **关于 `v2.51` 构建包（验证状态 · 模拟器已过）**  
+> 本仓库已支持 `--fw-version 2.51` 构建 **`opengate-24p`**、**`r2`** 与 **`r3`**（以及无需 `ETERNA_GXUP0009.DAT` 的独立 `fast-waveform` / `oversampled-4k` / `shutter-180`）。`v2.51` 的 Open Gate / R2 / R3 与波形图目前标注为**验证状态**：**双版本 Unicorn 模拟器仿真与逐字节 CRC32 审计均已通过，尚未实机测试**。实机首次验证建议先测独立 `opengate-24p`，确认录像、对焦与回放正常后再测 `r2` / `r3`。默认命令仍构建 `v2.50` R3（`v2.50` 全部六份构建清单逐字节不变）；每张卡仅限对应固件机身，严禁跨版本混用。
 
 ### 实际 CMOS 成像面积对照（基于 GFX100 II `3.76 µm` 单像元）
 
@@ -91,8 +92,8 @@
 - **Rust `>= 1.88`**（`cargo` / `rustc`，edition 2024 — 仅步骤 3 编译外部 `gfx100ii-sd-card` 打包器时需要）
 - 将自备的富士官方 `.DAT` 固件放入本地 `firmware/` 目录（已加入 `.gitignore`）：
   - **`v2.50` 全系列目标必需**（`r3` / `r2` / `fast-waveform` / `oversampled-4k` / `shutter-180` / `opengate-24p`）：`GFX100II_v2.50_GXUP0006.DAT`（SHA-256 `b5bba32fd98dc5f2364852d1007d1fe6c004216e601972d5760aae7f1254d6b1`）
-  - **仅 `opengate-24p`、`r2`、`r3`（`v2.50`）需要**：`ETERNA_GXUP0009.DAT`（GFX ETERNA 55 v1.10，SHA-256 `d1a28cace1bafba6155dda60063ec55997bc40fae22a77fc32c98e2ee64c7193`）— 构建时在本地读取传感器 SPI / 接收器 / PDAF 几何参数表*（构建独立 `fast-waveform` / `oversampled-4k` / `shutter-180` 时**不需要**此文件）*
-  - **可选（`v2.51` 独立 `fast-waveform` / `oversampled-4k` / `shutter-180`）**：`GFX100II_v2.51_GXUP0006.DAT`（SHA-256 `cae1d15051466b1fb1467e5910269a4056aba05ad7c0c3181668bc78530cbc59`）
+  - **两个版本的 `opengate-24p`、`r2`、`r3`、`all` 均需** `ETERNA_GXUP0009.DAT`（GFX ETERNA 55 v1.10，SHA-256 `d1a28cace1bafba6155dda60063ec55997bc40fae22a77fc32c98e2ee64c7193`）— 构建时在本地读取传感器 SPI / 接收器 / PDAF 几何参数表*（构建独立 `fast-waveform` / `oversampled-4k` / `shutter-180` 时**不需要**此文件）*
+  - **v2.51 全系列目标必需** `GFX100II_v2.51_GXUP0006.DAT`（SHA-256 `cae1d15051466b1fb1467e5910269a4056aba05ad7c0c3181668bc78530cbc59`）
 
 ### 步骤 1：安装 Python 依赖
 
@@ -115,15 +116,16 @@ python3 build.py --target fast-waveform --fw-version 2.51 --firmware-dir firmwar
 # 一次性生成 v2.50 全部独立清单 + R2 三合一 + R3 四合一
 python3 build.py --target all --fw-version 2.50 --firmware-dir firmware --out-dir build
 
-# 生成 v2.51 全部独立清单（8K→4K 超采 + 180° 快门跟随 + 30 帧波形图）
+# v2.51 独立 OG 与全部六份清单，均需 ETERNA 固件
+python3 build.py --target opengate-24p --fw-version 2.51 --firmware-dir firmware --out-dir build
 python3 build.py --target all --fw-version 2.51 --firmware-dir firmware --out-dir build
 ```
 
 生成的补丁清单与 SHA-256 构建回执会输出至 `./build/`（已忽略提交）：
-- `build/r3_video_quartet_v250.ram_patches.json` *（`908` 字 — 默认四合一单卡）*
-- `build/r2_video_trio_v250.ram_patches.json` *（`868` 字 — 上一代三合一）*
+- `build/r3_video_quartet_v250.ram_patches.json` / `r3_video_quartet_v251.ram_patches.json` *（`908` 字 — 默认四合一单卡）*
+- `build/r2_video_trio_v250.ram_patches.json` / `r2_video_trio_v251.ram_patches.json` *（`868` 字 — 上一代三合一）*
 - `build/fast_waveform_v250.ram_patches.json` / `fast_waveform_v251.ram_patches.json` *（`45` 字 — 独立 30 ms / 最高 30 帧）*
-- `build/opengate_24p_v250.ram_patches.json`
+- `build/opengate_24p_v250.ram_patches.json` / `opengate_24p_v251.ram_patches.json`
 - `build/oversampled_4k_v250.ram_patches.json` / `oversampled_4k_v251.ram_patches.json`
 - `build/shutter_180_v250.ram_patches.json` / `shutter_180_v251.ram_patches.json`
 
@@ -217,6 +219,10 @@ cargo build --release -p fujimod-recovery --bin gfx100ii-sd-card
 4. 回到 `open-gfx100ii` 目录打包 Slot 2 启动卡文件：
 
 ```bash
+# v2.51 测试卡，目标可选 opengate-24p、r2 或 r3
+python3 build.py --target opengate-24p --fw-version 2.51 --firmware-dir firmware --out-dir build \
+  --sd-card --packager ../fujimod/target/release/gfx100ii-sd-card --zip
+
 # 打包 v2.50 R3 四合一单卡（4 项功能同卡生效）
 python3 build.py --target r3 --firmware-dir firmware --out-dir build \
   --sd-card --packager ../fujimod/target/release/gfx100ii-sd-card --zip
@@ -244,7 +250,7 @@ python3 build.py --target fast-waveform --fw-version 2.50 --firmware-dir firmwar
 
 ## 5. 架构与 Section 4 内存共存图
 
-**R3 四合一（`r3_video_quartet_v250`）** 将全部 4 个模块零重叠地编排在 GFX100 II Section 4（`stream_00`）代码空洞中，装完后仍余 **552 B** 可用空间：
+**R3 四合一（`r3_video_quartet_v250` / `r3_video_quartet_v251`）** 将全部 4 个模块零重叠地编排在 GFX100 II Section 4（`stream_00`）代码空洞中，装完后仍余 **552 B** 可用空间：
 
 ```text
 Section 4 RX 代码空洞 [0x016F5368 .. 0x016F6000)（总计 3,224 B）
@@ -260,8 +266,8 @@ Section 4 RW 尾部 [0x01DF5FFC .. 0x01DF6000)（4 B）
 └── 0x01DF5FFC                (  4 B) : shutter-180 易失内存运行时关联字（原厂镜像初始为 0）
 ```
 
-**启动执行链（`0x015D71FC`）**：
-1. 原厂 `load_section5`（`0x0158F288`）解包 Section 5，返回值保存于 `w19`。
+**启动执行链（`v2.50`: `0x015D71FC` / `v2.51`: `0x015D7204`）**：
+1. 原厂 `load_section5`（`v2.50`: `0x0158F288` / `v2.51`: `0x0158F290`）解包 Section 5，返回值保存于 `w19`。
 2. `opengate-24p` 写入 168 个 Section 5 补丁字并调用 `os4k_apply`（`0x016F5C00`），后者写入 `oversampled-4k` 的 11 个 Section 5 字。
 3. `os4k_apply` 尾跳（`0x016F5C28: b #0x16f5f00`）进入 `fast-waveform`，依次校验 `w19 == 0` 及 `0x034DC9A0..0x034DC9C0` 处精确 **32 字节原厂波形图指纹**，匹配后仅在 `0x034DC9AC` 写入单条分支（`b #0x16f5f60`）、完成 D/I-Cache 同步（`dc cvac; dsb ish; ic ivau; dsb ish; ic ialluis; dsb ish; isb`），并以原封不动的 `w0 = w19` 返回 `0x016F5438`。
 4. `shutter-180` 在 Section 4 内 100% 原封不动独立工作（`189` 字，易失状态位于 `0x01DF5FFC`）。
@@ -280,6 +286,7 @@ python3 scripts/release_audit.py
 python3 -m unittest discover -s tests -v
 
 # 3. 可选：使用本地官方 .DAT 固件目录执行端到端完整构建测试
+# 安装 Unicorn 后可回放模式切换，完整验证需要两版 GFX 和 ETERNA 固件。
 GFX_FIRMWARE_DIR=./firmware python3 -m unittest discover -s tests -v
 ```
 
@@ -303,6 +310,7 @@ open-gfx100ii/
 ├── src/
 │   ├── aarch64.py                   # 纯 Python AArch64 编码器、Capstone 校验、0-FP/SIMD 守卫
 │   ├── firmware_dat.py              # 纯 Python XP5 .DAT 校验与 Method-4 LZSS 解包器
+│   ├── video_layout.py              # 双版本加载、取景与对焦框地址
 │   ├── opengate_24p.py              # 洁净室 Open Gate 3840×2880（23.98P/24.00P）构建器
 │   ├── oversampled_4k.py            # 洁净室 8K 1×1 → 4K 30P RZL2 超采构建器（v2.50 / v2.51）
 │   ├── shutter_180/
@@ -315,14 +323,15 @@ open-gfx100ii/
 ├── scripts/
 │   └── release_audit.py             # 推送前版权、二进制、隐私与语法自动审计脚本
 └── tests/
-    └── test_release_package.py      # 离线单元测试与可选端到端构建测试
+    ├── test_release_package.py      # 离线单元测试与可选端到端构建测试
+    └── test_video_modes.py          # 双版本 ARM64 Unicorn 仿真回放测试（v2.50 / v2.51）
 ```
 
 ---
 
 ## 8. 后续路线规划
 
-`open-gfx100ii`（`v0.2.0`）已支持单张 Slot 2 SD 卡同卡运行 **R3 四合一视频与监看套装**（`v2.50`）以及 `v2.50` / `v2.51` 独立模块。后续规划包括：
+本地构建器已支持 `v2.50` 与 `v2.51` 的 R3、R2 及全部独立模块（其中 `v2.51` Open Gate / R2 / R3 与波形图处于**验证状态**，Unicorn 模拟器仿真与逐字节审计已过，待实机测试）。后续规划包括：
 
 - **对焦增强**：实机验证通过后的主体识别与追焦改进模块（与现有视频模块同卡共存）
 - **色彩与监看工具**：硬件 3D LUT 及更多示波器 / 监看工作流增强
