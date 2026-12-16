@@ -1,11 +1,11 @@
 # open-gfx100ii
 
-[简体中文](./README.md) | **English**
+[简体中文](./README.md) | **English** | [Changelog](./CHANGELOG.md)
 
 ![open-gfx100ii R3 4-in-1 Video Quartet Overview](./docs/assets/01-overview-en.svg)
 
 > **Open-source, RAM-only (Slot 2) firmware enhancements for the FUJIFILM GFX100 II.**  
-> **v0.2.0 — The 4-in-1 Video Quartet (`r3`)**: **True 4:3 Open Gate 24P**, **8K `1×1` → 4K 30P Hardware Oversampling**, **Reload-Safe 180° Shutter Angle Auto-Follow**, and **30 fps Fast Waveform (`30 ms`)**, running **together on a single Slot 2 SD card** with **zero NOR Flash / NVRAM writes**.  
+> **v0.2.1 — The 4-in-1 Video Quartet (`r3`)**: **True 4:3 Open Gate 24P**, **8K `1×1` → 4K 30P Hardware Oversampling**, **Reload-Safe 180° Shutter Angle Auto-Follow**, and **30 fps Fast Waveform (`30 ms`)**, running **together on a single Slot 2 SD card** with **zero NOR Flash / NVRAM writes**.<br>
 > **Firmware status**: `v2.50` is fully camera-verified; `v2.51` full builds (Open Gate / R2 / R3 / Fast Waveform) are in **testing status** (**Unicorn ARM64 emulator & byte-exact CRC32 audits passed**, pending real-camera verification).  
 > **Power off and eject the Slot 2 card to return immediately to 100% stock firmware.**
 >
@@ -90,8 +90,12 @@ After booting, select each feature directly from the unmodified stock menu:
 - **Rust `>= 1.88`** (`cargo` / `rustc`, edition 2024 — only required in Step 3 to build the external `gfx100ii-sd-card` packager binary from upstream `justjake/fujimod`)
 - Official FUJIFILM `.DAT` updaters placed in a local `firmware/` folder (gitignored):
   - **Required for `v2.50` targets (`r3`, `r2`, `fast-waveform`, `oversampled-4k`, `shutter-180`, `opengate-24p`)**: `GFX100II_v2.50_GXUP0006.DAT` (SHA-256 `b5bba32fd98dc5f2364852d1007d1fe6c004216e601972d5760aae7f1254d6b1`)
-  - **Both versions require this file for `opengate-24p`, `r2`, `r3` and `all`** — `ETERNA_GXUP0009.DAT` (GFX ETERNA 55 v1.10, SHA-256 `d1a28cace1bafba6155dda60063ec55997bc40fae22a77fc32c98e2ee64c7193`) — read locally at build time for sensor SPI / receiver / PDAF geometry tables *(**NOT required** for standalone `fast-waveform`, `oversampled-4k`, or `shutter-180`)*
   - **Required for all v2.51 targets** — `GFX100II_v2.51_GXUP0006.DAT` (SHA-256 `cae1d15051466b1fb1467e5910269a4056aba05ad7c0c3181668bc78530cbc59`)
+- **For either camera version**, `opengate-24p`, `r2`, `r3` and `all` also need one [official GFX ETERNA 55 updater](https://www.fujifilm-x.com/global/support/download/firmware/cameras/gfx-eterna-55/). Keep the filename `GXUP0009.DAT`. Standalone `fast-waveform`, `oversampled-4k` and `shutter-180` builds skip this file.
+  - v1.20 · SHA-256 `342af015a4dc0d301f3aa45fb6402b910b2221bf0bfe3c0192fd1801cda2f3f3`
+  - v1.10 · SHA-256 `d1a28cace1bafba6155dda60063ec55997bc40fae22a77fc32c98e2ee64c7193`
+
+The builder verifies the file contents and prefers v1.20 when both versions are present. Use `--eterna-dat <path>` to select a specific file. Both versions supply identical data for all nine Open Gate rows. Keep the ETERNA file on your computer. Never install it on a GFX100 II. Set `--fw-version` to the camera firmware version (2.50 or 2.51).
 
 ### Step 1: Install Python Dependencies
 

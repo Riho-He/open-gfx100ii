@@ -95,6 +95,22 @@ SUPPORTED_FIRMWARES: Dict[str, FirmwareSpec] = {
             ),
         ),
     ),
+    "eterna55-1.20": FirmwareSpec(
+        model="FUJIFILM GFX ETERNA 55 (GXUP0009)",
+        version="1.20",
+        default_filenames=("ETERNA55_v1.20_GXUP0009.DAT", "GXUP0009.DAT", "ETERNA_GXUP0009.DAT"),
+        expected_size=194_928_305,
+        expected_sha256="342af015a4dc0d301f3aa45fb6402b910b2221bf0bfe3c0192fd1801cda2f3f3",
+        streams=(
+            StreamSpec(
+                name="stream_01",
+                dat_offset=0x00FE02BC,
+                base_va=0x03069000,
+                init_bytes=0x01B45000,
+                expected_sha256="b30135ef71f9ca76b954d94514b7c0fb4957da0b0e02d232199c16e31795b436",
+            ),
+        ),
+    ),
     "eterna55-1.10": FirmwareSpec(
         model="FUJIFILM GFX ETERNA 55 (GXUP0009)",
         version="1.10",
@@ -228,12 +244,20 @@ def locate_firmware_dat(
     firmware_dir: Optional[Path] = None,
 ) -> Path:
     """Locate and SHA-256 verify a user-supplied official Fujifilm `.DAT` file."""
-    spec = SUPPORTED_FIRMWARES[firmware_key]
+    return _resolve_dat(firmware_key, explicit_path, firmware_dir)[1]
+
+
+def _resolve_dat(
+    firmware_key: str, explicit_path: Optional[Path], firmware_dir: Optional[Path]
+) -> Tuple[str, Path]:
+    """Resolve the ETERNA alias to an exact key before selecting streams or cache."""
+    keys = ("eterna55-1.20", "eterna55-1.10") if firmware_key == "eterna55" else (firmware_key,)
+    specs = [SUPPORTED_FIRMWARES[key] for key in keys]
     candidates: List[Path] = []
     if explicit_path is not None:
         candidates.append(explicit_path)
     elif firmware_dir is not None and firmware_dir.is_dir():
-        for name in spec.default_filenames:
+        for name in dict.fromkeys(name for spec in specs for name in spec.default_filenames):
             p = firmware_dir / name
             if p.is_file():
                 candidates.append(p)
@@ -242,21 +266,26 @@ def locate_firmware_dat(
                 candidates.append(p)
 
     seen_hashes: List[str] = []
-    for path in candidates:
-        if not path.is_file():
-            continue
-        if path.stat().st_size != spec.expected_size:
-            seen_hashes.append(f"{path.name} (size={path.stat().st_size}, want {spec.expected_size})")
-            continue
-        digest = sha256_file(path)
-        if digest == spec.expected_sha256:
-            return path
-        seen_hashes.append(f"{path.name} (sha256={digest[:16]}...)")
+    sizes = {path: path.stat().st_size for path in candidates if path.is_file()}
+    for key, spec in zip(keys, specs):
+        for path, size in sizes.items():
+            if size != spec.expected_size:
+                continue
+            digest = sha256_file(path)
+            if digest == spec.expected_sha256:
+                return key, path
+            seen_hashes.append(f"{path.name} (sha256={digest[:16]}...)")
+
+    for path, size in sizes.items():
+        if all(size != spec.expected_size for spec in specs):
+            seen_hashes.append(f"{path.name} (size={size})")
 
     detail = f" Checked: {', '.join(seen_hashes)}." if seen_hashes else ""
+    expected = " or ".join(
+        f"v{s.version} (size={s.expected_size}, sha256={s.expected_sha256})" for s in specs
+    )
     raise FileNotFoundError(
-        f"Could not find official {spec.model} v{spec.version} `.DAT` "
-        f"(expected size={spec.expected_size}, sha256={spec.expected_sha256}).{detail} "
+        f"Could not find official {specs[0].model} `.DAT`: {expected}.{detail} "
         f"Download the official updater from Fujifilm and place it in your local `firmware/` directory."
     )
 
@@ -268,8 +297,8 @@ def load_firmware_image(
     cache_dir: Optional[Path] = None,
 ) -> FirmwareImage:
     """Verify `.DAT` SHA-256, unpack required Method-4 streams (with optional cache), and return `FirmwareImage`."""
+    firmware_key, dat_path = _resolve_dat(firmware_key, explicit_path, firmware_dir)
     spec = SUPPORTED_FIRMWARES[firmware_key]
-    dat_path = locate_firmware_dat(firmware_key, explicit_path=explicit_path, firmware_dir=firmware_dir)
 
     stream_cache_root = (cache_dir / f"{firmware_key}_{spec.expected_sha256[:12]}") if cache_dir else None
     if stream_cache_root is not None:

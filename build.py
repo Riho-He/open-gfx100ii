@@ -93,19 +93,21 @@ def run_build(args: argparse.Namespace) -> dict:
 
     et: Optional[FirmwareImage] = None
     if needs_eterna:
-        print("[build] Loading official GFX ETERNA 55 v1.10 firmware (.DAT) for Open Gate tables...")
+        print("[build] Loading official GFX ETERNA 55 firmware (.DAT) for Open Gate tables...")
         et = load_firmware_image(
-            "eterna55-1.10",
+            "eterna55",
             explicit_path=eterna_dat,
             firmware_dir=fw_dir,
             cache_dir=cache_dir,
         )
-        print(f"  OK: {et.dat_path.name} (SHA-256 verified)")
+        print(f"  OK: {et.dat_path.name} (ETERNA 55 v{et.spec.version}, SHA-256 verified)")
 
     receipt: Dict[str, object] = {
         "firmware_version": fw_ver,
         "gfx_dat": gfx.dat_path.name,
         "eterna_dat": et.dat_path.name if et else None,
+        "eterna_version": et.spec.version if et else None,
+        "eterna_sha256": et.spec.expected_sha256 if et else None,
         "manifests": {},
     }
     manifests: Dict[str, dict] = {}
@@ -227,7 +229,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Local directory containing user-supplied official Fujifilm .DAT files (default: ./firmware).",
     )
     p.add_argument("--gfx-dat", type=str, default=None, help="Explicit path to official GXUP0006.DAT.")
-    p.add_argument("--eterna-dat", type=str, default=None, help="Explicit path to official GXUP0009.DAT.")
+    p.add_argument("--eterna-dat", type=str, default=None, help="Official GXUP0009.DAT (v1.20 or v1.10, auto-detected).")
     p.add_argument(
         "--out-dir",
         type=str,

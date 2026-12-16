@@ -1,18 +1,55 @@
 """Exercise the actual generated branches on decoded firmware. No camera I/O."""
 
+import hashlib
 import importlib.util
 import os
 import struct
+import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 from src.bundle_r2 import build_r2_video_trio, build_r3_video_quartet
 from src.firmware_dat import FirmwareImage, SUPPORTED_FIRMWARES, load_firmware_image
-from src.opengate_24p import build_opengate_24p
+from src.opengate_24p import build_opengate_24p, read_eterna_rows
 from src.video_layout import video_layout
 
 
 class TestVersionGuard(unittest.TestCase):
+    def test_eterna_detection_and_explicit_path(self):
+        # Small synthetic DATs of identical length exercise SHA selection without vendor data.
+        old, new = b"old", b"new"
+        specs = {
+            key: replace(SUPPORTED_FIRMWARES[key], expected_size=len(data),
+                         expected_sha256=hashlib.sha256(data).hexdigest(), streams=())
+            for key, data in (("eterna55-1.10", old), ("eterna55-1.20", new))
+        }
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(SUPPORTED_FIRMWARES, specs):
+            folder = Path(tmp)
+            first = folder / "GXUP0009.DAT"
+            second = folder / "other.dat"
+            first.write_bytes(old)
+            self.assertEqual(load_firmware_image("eterna55", firmware_dir=folder).spec.version, "1.10")
+            second.write_bytes(new)
+            self.assertEqual(load_firmware_image("eterna55", firmware_dir=folder).spec.version, "1.20")
+            self.assertEqual(load_firmware_image("eterna55", first, folder).spec.version, "1.10")
+            with self.assertRaises(FileNotFoundError):
+                load_firmware_image("eterna55-1.10", second, folder)
+            first.write_bytes(b"bad")
+            with self.assertRaisesRegex(FileNotFoundError, r"1\.20.*1\.10"):
+                load_firmware_image("eterna55", first, folder)
+
+    def test_reject_wrong_eterna_model_or_tables(self):
+        other = FirmwareImage(SUPPORTED_FIRMWARES["gfx100ii-2.51"], Path("unused"), [])
+        with self.assertRaisesRegex(ValueError, "Unsupported ETERNA"):
+            read_eterna_rows(other)
+        for version in ("1.10", "1.20"):
+            image = FirmwareImage(SUPPORTED_FIRMWARES[f"eterna55-{version}"], Path("unused"), [])
+            with patch.object(image, "read", side_effect=lambda addr, n: bytes(n)):
+                with self.assertRaisesRegex(ValueError, "table SHA-256 mismatch"):
+                    read_eterna_rows(image)
+
     def test_reject_mismatched_image_before_reading(self):
         image = FirmwareImage(SUPPORTED_FIRMWARES["gfx100ii-2.50"], Path("unused"), [])
         for version in ("2.51", "unknown"):
@@ -25,7 +62,7 @@ class TestVersionGuard(unittest.TestCase):
 class TestVideoModes(unittest.TestCase):
     def test_both_versions(self):
         folder = Path(os.environ["GFX_FIRMWARE_DIR"])
-        et = load_firmware_image("eterna55-1.10", firmware_dir=folder)
+        et = load_firmware_image("eterna55", firmware_dir=folder)
         for version in ("2.50", "2.51"):
             if version == "2.51" and not (folder / "GFX100II_v2.51_GXUP0006.DAT").is_file():
                 continue

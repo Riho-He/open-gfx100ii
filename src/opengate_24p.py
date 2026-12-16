@@ -6,13 +6,14 @@ zero S1/AF-ON FOV jump, full PDAF, native Section 6 in-camera playback).
 
 ZERO copyrighted vendor data is stored in this repository: all reference sensor/ISP/PDAF
 configuration parameters are read dynamically at build time from the user's locally supplied
-official Fujifilm `GXUP0006.DAT` (GFX100 II v2.50/v2.51) and `GXUP0009.DAT` (GFX ETERNA 55 v1.10).
+official Fujifilm `GXUP0006.DAT` (GFX100 II v2.50/v2.51) and `GXUP0009.DAT` (GFX ETERNA 55 v1.10/v1.20).
 """
 
 from __future__ import annotations
 
+import hashlib
 import struct
-from typing import Dict, List, Tuple
+from typing import Dict, List, NamedTuple, Tuple
 
 from .aarch64 import (
     CAVE_END,
@@ -44,7 +45,7 @@ from .aarch64 import (
     enc_sub_w_imm,
     validate_cave_instructions,
 )
-from .firmware_dat import FirmwareImage
+from .firmware_dat import FirmwareImage, SUPPORTED_FIRMWARES
 from .video_layout import video_layout
 
 # GFX100 II v2.50/v2.51 Section 4 tables
@@ -74,19 +75,48 @@ GFX_ISP_GEOM_TABLE = 0x04281668
 CCD_RECEIVER_MAP = 0x04282E68
 SPI_BANKS_BASE = 0x04287930
 
-# GFX ETERNA 55 v1.10 (GXUP0009) Section 5 reference offsets (read dynamically from user's .DAT)
-ET_PROF_T1A = 0x03AE9230
-ET_PROF_T1B = 0x03AE9B30
-ET_PROF_T2 = 0x03AEA430
-ET_PROF_T3 = 0x03AEAF70
-ET_TBL_5190 = 0x03AECD80
-ET_TBL_5330 = 0x03AECF30
-ET_TBL_54D0 = 0x03AED0E0
-ET_ISP_GEOM_TABLE = 0x04A5FEE0
-ET_SPI_BANKS_BASE = 0x04A66B58
-
 TARGET_SPI_BANK = 46  # offset 18860 <= 0x4B45, unused by all normal shooting modes
 TARGET_PROF = 60      # 0 stock CCDs reference profile 60
+
+
+class EternaRows(NamedTuple):
+    t1a: bytes
+    t1b: bytes
+    t2: bytes
+    t3: bytes
+    pdaf_5190: bytes
+    pdaf_5330: bytes
+    pdaf_54d0: bytes
+    geometry: bytes
+    spi: bytes
+
+
+def read_eterna_rows(et: FirmwareImage) -> EternaRows:
+    # Relative to GXUP0009 v1.10, receiver/PDAF and ISP/SPI moved independently.
+    # These deltas apply only to the nine Section 5 reads below.
+    if et.spec == SUPPORTED_FIRMWARES["eterna55-1.10"]:
+        receiver, sensor = 0, 0
+    elif et.spec == SUPPORTED_FIRMWARES["eterna55-1.20"]:
+        receiver, sensor = 0x11E420, 0x124718
+    else:
+        raise ValueError("Unsupported ETERNA 55 firmware for Open Gate")
+
+    rows = EternaRows(
+        t1a=et.read(0x03AE9230 + receiver + 26 * 0x20, 0x20),
+        t1b=et.read(0x03AE9B30 + receiver + 26 * 0x20, 0x20),
+        t2=et.read(0x03AEA430 + receiver + 26 * 0x28, 0x28),
+        t3=et.read(0x03AEAF70 + receiver + 26 * 0x16, 0x16),
+        pdaf_5190=et.read(0x03AECD80 + receiver + 7 * 16, 16),
+        pdaf_5330=et.read(0x03AECF30 + receiver + 7 * 16, 16),
+        pdaf_54d0=et.read(0x03AED0E0 + receiver + 7 * 16, 16),
+        geometry=et.read(0x04A5FEE0 + sensor + 15 * 12, 12),
+        spi=et.read(0x04A66B58 + sensor + 15 * 1640, 1640),
+    )
+    # Pin the exact 1,826 bytes consumed by the original v1.10 builder.
+    digest = hashlib.sha256(b"".join(rows)).hexdigest()
+    if digest != "650a3ff6fcbf81e484fe72b9ccc6c1e0df89ef6531ff0ac7722e609be815571b":
+        raise ValueError(f"ETERNA 55 v{et.spec.version} Open Gate table SHA-256 mismatch: {digest}")
+    return rows
 
 
 def build_opengate_24p(
@@ -99,14 +129,8 @@ def build_opengate_24p(
     af_hook = layout.af_box_sec4_hook
     lv_hook = layout.og_asp_hook
 
-    # Read reference PDAF & ISP geometry structs dynamically from user's local GXUP0009.DAT
-    et_5190 = et.unpack("<4i", ET_TBL_5190 + 0x07 * 16)
-    et_5330 = et.unpack("<4i", ET_TBL_5330 + 0x07 * 16)
-    et_54d0 = et.unpack("<4i", ET_TBL_54D0 + 0x07 * 16)
-    assert et_5190 == et_54d0 and len(et_5190) == 4
-    assert len(et_5330) == 4
-
-    et_geom_row15 = et.read(ET_ISP_GEOM_TABLE + 15 * 12, 12)
+    reference = read_eterna_rows(et)
+    assert reference.pdaf_5190 == reference.pdaf_54d0
     assert gfx.read(GFX_ISP_GEOM_TABLE + 14 * 12, 12) == gfx.read(GFX_ISP_GEOM_TABLE + 15 * 12, 12)
 
     sec4_map: Dict[int, Tuple[int, int, str]] = {}
@@ -245,11 +269,11 @@ def build_opengate_24p(
             add_sec5_u32(CCD_TIMING_ROWS + 113 * 0x38 + idx * 4, t113_old[idx], t113_new[idx], f"trow113[+{idx*4:#x}]")
 
     # Copy reference SPI bank & receiver profile dynamically from local GXUP0009.DAT
-    patch_sec5_bytes(SPI_BANKS_BASE + TARGET_SPI_BANK * 410 * 4, et.read(ET_SPI_BANKS_BASE + 15 * 410 * 4, 205 * 8), "spi46<-et15")
-    patch_sec5_bytes(PROF_T1A + TARGET_PROF * 0x20, et.read(ET_PROF_T1A + 26 * 0x20, 0x20), "prof60.t1a<-et26")
-    patch_sec5_bytes(PROF_T1B + TARGET_PROF * 0x20, et.read(ET_PROF_T1B + 26 * 0x20, 0x20), "prof60.t1b<-et26")
-    patch_sec5_bytes(PROF_T2 + TARGET_PROF * 0x28, et.read(ET_PROF_T2 + 26 * 0x28, 0x28), "prof60.t2<-et26")
-    patch_sec5_bytes(PROF_T3 + TARGET_PROF * 0x16, et.read(ET_PROF_T3 + 26 * 0x16, 0x16), "prof60.t3<-et26")
+    patch_sec5_bytes(SPI_BANKS_BASE + TARGET_SPI_BANK * 410 * 4, reference.spi, "spi46<-et15")
+    patch_sec5_bytes(PROF_T1A + TARGET_PROF * 0x20, reference.t1a, "prof60.t1a<-et26")
+    patch_sec5_bytes(PROF_T1B + TARGET_PROF * 0x20, reference.t1b, "prof60.t1b<-et26")
+    patch_sec5_bytes(PROF_T2 + TARGET_PROF * 0x28, reference.t2, "prof60.t2<-et26")
+    patch_sec5_bytes(PROF_T3 + TARGET_PROF * 0x16, reference.t3, "prof60.t3<-et26")
     patch_sec5_bytes(PROF_AUX_U8 + TARGET_PROF, bytes([15]), "prof60.aux_u8<-15")
     assert gfx.unpack("<I", PROF_AUX_U32 + TARGET_PROF * 4)[0] == 0x0E
 
@@ -312,7 +336,7 @@ def build_opengate_24p(
             add_sec5_u32(AF_REGION_TABLE + 2 * 32 + idx * 4, af_row2[idx], af_row0[idx], f"prof60.af_row2[{idx}]")
     add_sec5_insn(0x03302974, "mov w0, #0x1236", enc_movz_w(0, 0), "mov w0, #0", "prof60.col4_3302974")
     add_sec5_insn(0x03302338, "mov w0, #0xf", enc_movz_w(0, 0xE), "mov w0, #0xe", "prof60.col6_prof1a_to_row14")
-    patch_sec5_bytes(GFX_ISP_GEOM_TABLE + 15 * 12, et_geom_row15, "prof60.col6_geom_row15<-et15")
+    patch_sec5_bytes(GFX_ISP_GEOM_TABLE + 15 * 12, reference.geometry, "prof60.col6_geom_row15<-et15")
 
     # C. Reserve Section 5 trampoline table space (including 14 hook slots emitted below)
     extra_sec5_hooks = 9 + 3 + 1 + 1
@@ -354,12 +378,12 @@ def build_opengate_24p(
     # E. Dynamic PDAF geometry structs + 9 CCD 348 PDAF stubs
     pdaf_pc = (cur + 15) & ~15
     et_5190_54d0_addr = pdaf_pc
-    for i, val in enumerate(struct.unpack("<4I", struct.pack("<4i", *et_5190))):
+    for i, val in enumerate(struct.unpack("<4I", reference.pdaf_5190)):
         add_sec4(pdaf_pc + i * 4, 0, val, f"et_5190_54d0[{i}]")
     pdaf_pc += 16
 
     et_5330_addr = pdaf_pc
-    for i, val in enumerate(struct.unpack("<4I", struct.pack("<4i", *et_5330))):
+    for i, val in enumerate(struct.unpack("<4I", reference.pdaf_5330)):
         add_sec4(pdaf_pc + i * 4, 0, val, f"et_5330[{i}]")
     pdaf_pc += 16
 

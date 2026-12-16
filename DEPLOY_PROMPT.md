@@ -57,12 +57,13 @@
      - GFX100 II `v2.50` 官方固件（支持命名 `GFX100II_v2.50_GXUP0006.DAT` 或 `GXUP0006.DAT`）：
        - 字节数：`163,184,655`
        - SHA-256：`b5bba32fd98dc5f2364852d1007d1fe6c004216e601972d5760aae7f1254d6b1`
-     - GFX ETERNA 55 `v1.10` 官方固件（支持命名 `ETERNA_GXUP0009.DAT` 或 `GXUP0009.DAT`，仅构建时本地提取 Open Gate 参数表）：
-       - 字节数：`194,720,500`
-       - SHA-256：`d1a28cace1bafba6155dda60063ec55997bc40fae22a77fc32c98e2ee64c7193`
+     - [GFX ETERNA 55 官方固件](https://www.fujifilm-x.com/global/support/download/firmware/cameras/gfx-eterna-55/)（`GXUP0009.DAT` 或 `ETERNA_GXUP0009.DAT`，以下任选一版，仅在电脑上提取 Open Gate 参数，切勿刷入 GFX100 II）。
+       - v1.20 共 `194,928,305` 字节，SHA-256 `342af015a4dc0d301f3aa45fb6402b910b2221bf0bfe3c0192fd1801cda2f3f3`
+       - v1.10 共 `194,720,500` 字节，SHA-256 `d1a28cace1bafba6155dda60063ec55997bc40fae22a77fc32c98e2ee64c7193`
+       - 两版共存时默认选 v1.20。指定文件用 `--eterna-dat <路径>`，在构建回执中核对 `eterna_version` 和 `eterna_sha256`。
    - **部署 `v2.50` 独立单功能（`fast-waveform` / `oversampled-4k` / `shutter-180`）只需要 1 份**：
      - 仅需上方 `GFX100II_v2.50_GXUP0006.DAT`（**不需要** ETERNA `.DAT`）。
-   - **部署 `v2.51` 的 `opengate-24p`、`r2` 或 `r3` 需要 2 份**。使用下方 v2.51 机身固件及上方同一份 ETERNA 55 v1.10 固件。
+   - **部署 `v2.51` 的 `opengate-24p`、`r2` 或 `r3` 需要 2 份**。使用下方 v2.51 机身固件及上方任一受支持的 ETERNA 55 固件。
    - **部署 `v2.51` 独立单功能（`fast-waveform` / `oversampled-4k` / `shutter-180`）只需要 1 份**：
      - GFX100 II `v2.51` 官方固件（支持命名 `GFX100II_v2.51_GXUP0006.DAT` 或 `GXUP0006.DAT`）：
        - 字节数：`163,184,655`

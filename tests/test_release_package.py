@@ -39,6 +39,7 @@ from src.aarch64 import (  # noqa: E402
     validate_cave_instructions,
 )
 from src.firmware_dat import (  # noqa: E402
+    SUPPORTED_FIRMWARES,
     _INVERT_TABLE,
     decode_method4_stream,
     encode_method4_literal_stream,
@@ -213,6 +214,8 @@ class TestOptionalEndToEndBuild(unittest.TestCase):
 
     def check_video_targets(self, receipt, digests):
         self.assertIsNotNone(receipt["eterna_dat"])
+        spec = SUPPORTED_FIRMWARES[f"eterna55-{receipt['eterna_version']}"]
+        self.assertEqual(receipt["eterna_sha256"], spec.expected_sha256)
         for key, digest in zip(("opengate-24p", "r2", "r3"), digests, strict=True):
             item = receipt["manifests"][key]
             self.assertEqual(item["version"], receipt["firmware_version"])

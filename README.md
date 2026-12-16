@@ -1,11 +1,11 @@
 # open-gfx100ii
 
-**简体中文** | [English](./README.en.md)
+**简体中文** | [English](./README.en.md) | [更新日志](./CHANGELOG.md)
 
 ![open-gfx100ii R3 四合一视频与监看套装总览](./docs/assets/01-overview-zh.svg)
 
 > **FUJIFILM GFX100 II 开源纯内存（RAM-Only / Slot 2）机身增强项目。**  
-> **v0.2.0「四合一视频与监看套装（`r3`）」**：单张 Slot 2 SD 卡零冲突共存运行 **真 4:3 Open Gate 24P**、**真 8K `1×1` 无跳行硬件超采 4K 30P**、**180° 快门角自动跟随**、**30 帧高刷波形图（`30 ms`）**。  
+> **v0.2.1「四合一视频与监看套装（`r3`）」**：单张 Slot 2 SD 卡零冲突共存运行 **真 4:3 Open Gate 24P**、**真 8K `1×1` 无跳行硬件超采 4K 30P**、**180° 快门角自动跟随**、**30 帧高刷波形图（`30 ms`）**。<br>
 > **固件支持**：`v2.50` 全套已实机验证；`v2.51` 已完成全套（含 Open Gate / R2 / R3）移植，目前处于**验证状态（双版本 Unicorn 模拟器仿真与逐字节审计已通过，待实机测试）**。  
 > **全程不刷写主板 NOR Flash 与 NVRAM，关机拔卡即 100% 恢复原厂固件。**
 >
@@ -92,8 +92,12 @@
 - **Rust `>= 1.88`**（`cargo` / `rustc`，edition 2024 — 仅步骤 3 编译外部 `gfx100ii-sd-card` 打包器时需要）
 - 将自备的富士官方 `.DAT` 固件放入本地 `firmware/` 目录（已加入 `.gitignore`）：
   - **`v2.50` 全系列目标必需**（`r3` / `r2` / `fast-waveform` / `oversampled-4k` / `shutter-180` / `opengate-24p`）：`GFX100II_v2.50_GXUP0006.DAT`（SHA-256 `b5bba32fd98dc5f2364852d1007d1fe6c004216e601972d5760aae7f1254d6b1`）
-  - **两个版本的 `opengate-24p`、`r2`、`r3`、`all` 均需** `ETERNA_GXUP0009.DAT`（GFX ETERNA 55 v1.10，SHA-256 `d1a28cace1bafba6155dda60063ec55997bc40fae22a77fc32c98e2ee64c7193`）— 构建时在本地读取传感器 SPI / 接收器 / PDAF 几何参数表*（构建独立 `fast-waveform` / `oversampled-4k` / `shutter-180` 时**不需要**此文件）*
   - **v2.51 全系列目标必需** `GFX100II_v2.51_GXUP0006.DAT`（SHA-256 `cae1d15051466b1fb1467e5910269a4056aba05ad7c0c3181668bc78530cbc59`）
+- 两版机身构建 **`opengate-24p`、`r2`、`r3` 或 `all`** 时，还需要一份 [GFX ETERNA 55 官方固件](https://www.fujifilm-x.com/global/support/download/firmware/cameras/gfx-eterna-55/)。保留文件名 `GXUP0009.DAT` 即可。独立的 `fast-waveform`、`oversampled-4k`、`shutter-180` 无需此文件。
+  - v1.20 · SHA-256 `342af015a4dc0d301f3aa45fb6402b910b2221bf0bfe3c0192fd1801cda2f3f3`
+  - v1.10 · SHA-256 `d1a28cace1bafba6155dda60063ec55997bc40fae22a77fc32c98e2ee64c7193`
+
+构建器按文件内容识别版本。两版都在目录中时优先使用 v1.20，也可用 `--eterna-dat <路径>` 指定文件。两版提取的 9 项 Open Gate 参数完全相同。ETERNA 文件仅供电脑读取，切勿刷入 GFX100 II。`--fw-version` 始终填写机身版本（2.50 或 2.51）。
 
 ### 步骤 1：安装 Python 依赖
 

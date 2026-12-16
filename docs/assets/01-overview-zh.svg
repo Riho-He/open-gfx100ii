@@ -26,7 +26,7 @@
   <rect x="1" y="1" width="1198" height="422" rx="15" fill="url(#glowAmber)"/>
   <rect x="1" y="1" width="1198" height="422" rx="15" fill="url(#glowCyan)"/>
   <circle cx="46" cy="39" r="4" fill="#22c55e"/>
-  <text x="58" y="43" class="mono" font-size="12" font-weight="600" fill="#9aa7b8" letter-spacing="0.06em">FUJIFILM GFX100 II · v0.2.0</text>
+  <text x="58" y="43" class="mono" font-size="12" font-weight="600" fill="#9aa7b8" letter-spacing="0.06em">FUJIFILM GFX100 II · v0.2.1</text>
   <text x="40" y="76" class="sans" font-size="25" font-weight="700" fill="#f0f4f8">open-gfx100ii · R3 四合一视频与监看套装</text>
   <text x="40" y="100" class="sans" font-size="13.5" fill="#9aa7b8">单张 Slot 2 SD 卡零冲突共存 · 纯内存运行 · 关机拔卡即 100% 恢复原厂固件</text>
   <rect x="858" y="30" width="132" height="28" rx="14" fill="#22c55e" fill-opacity="0.12" stroke="#22c55e" stroke-opacity="0.45"/>
