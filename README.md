@@ -1,17 +1,16 @@
 # open-gfx100ii
 
-**简体中文** | [English](./README.en.md) | [更新日志](./CHANGELOG.md)
+**简体中文** | [English](./README.en.md) | [更新日志](./CHANGELOG.md) | [发布说明 v0.2.2](https://github.com/Riho-He/open-gfx100ii/releases/tag/v0.2.2)
 
 ![open-gfx100ii R3 四合一视频与监看套装总览](./docs/assets/01-overview-zh.svg)
 
-> **FUJIFILM GFX100 II 开源纯内存（RAM-Only / Slot 2）机身增强项目。**
+**v0.2.2 · 180° 快门修复**　GFX100 II v2.50 和 v2.51 均已通过实机测试。切换帧率后，快门不再卡在 1/60。拨盘手动调整的速度会保留到下一次切换帧率。
 
-> **默认四合一视频与监看套装（`r3`）**：单张 Slot 2 SD 卡零冲突共存运行 **真 4:3 Open Gate 24P**、**真 8K `1×1` 无跳行硬件超采 4K 30P**、**180° 快门角自动跟随**、**30 帧高刷波形图（`30 ms`）**。<br>
-> **1/60 快门修复已在 v2.50、v2.51 实机通过。** 切换帧率触发 180° 跟随后，手动调速不再卡在 1/60。<br>
-> **全程不刷写主板 NOR Flash 与 NVRAM，关机拔卡即 100% 恢复原厂固件。**
->
-> 🤖 **不懂命令行？** → [**复制 AI Agent 一键陪跑部署提示词（`DEPLOY_PROMPT.md`）**](./DEPLOY_PROMPT.md)  
-> 🏆 **想看详细技术指标与实测成果？** → [**查看四合一核心成果专题（`ACHIEVEMENTS.md`）**](./ACHIEVEMENTS.md)
+**R3 是默认且唯一的组合包**，一张 Slot 2 卡同时提供 Open Gate 24P、8K 超采 4K、180° 快门跟随和 30 ms 白色波形图。四项功能也可独立构建。
+
+**从旧版升级**　移除旧命令中的 `--target r2`，按机身固件版本重新构建。v2.51 机身需加 `--fw-version 2.51`。请成对替换同一次构建生成的 `ffboot.bin` 和 `marble_init.bin`。补丁仅在 RAM 中运行，不写入 NOR Flash 或 NVRAM。
+
+[本地构建与制卡](#4-快速上手本地一键构建与制作启动卡) · [AI 部署指引](./DEPLOY_PROMPT.md) · [实测与规格](./ACHIEVEMENTS.md)
 
 ---
 

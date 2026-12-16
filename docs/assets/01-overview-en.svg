@@ -26,7 +26,7 @@
   <rect x="1" y="1" width="1198" height="422" rx="15" fill="url(#glowAmber)"/>
   <rect x="1" y="1" width="1198" height="422" rx="15" fill="url(#glowCyan)"/>
   <circle cx="46" cy="39" r="4" fill="#22c55e"/>
-  <text x="58" y="43" class="mono" font-size="12" font-weight="600" fill="#9aa7b8" letter-spacing="0.06em">FUJIFILM GFX100 II · v0.2.1</text>
+  <text x="58" y="43" class="mono" font-size="12" font-weight="600" fill="#9aa7b8" letter-spacing="0.06em">FUJIFILM GFX100 II · v0.2.2</text>
   <text x="40" y="76" class="sans" font-size="25" font-weight="700" fill="#f0f4f8">open-gfx100ii · R3 4-in-1 Video Quartet</text>
   <text x="40" y="100" class="sans" font-size="13.5" fill="#9aa7b8">All four modules coexisting on one Slot 2 SD card · 100% RAM-only · Eject &amp; reboot for stock</text>
   <rect x="842" y="30" width="148" height="28" rx="14" fill="#22c55e" fill-opacity="0.12" stroke="#22c55e" stroke-opacity="0.45"/>

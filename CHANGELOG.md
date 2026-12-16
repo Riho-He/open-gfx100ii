@@ -1,10 +1,26 @@
 # 更新日志 · Changelog
 
-## 2026-12-16 · R3 四合一 · Unreleased
+## [v0.2.2](https://github.com/Riho-He/open-gfx100ii/releases/tag/v0.2.2) · 2026-12-16 · 180° Shutter Fix & R3 Update
 
-- R3 是 v2.50 和 v2.51 唯一的组合包。原来使用 `--target r2` 的命令请去掉这个参数。四个独立目标保留，`all` 生成五份清单，制卡时选用 R3。
-- 180° 快门跟随后，手动调速卡在 1/60 的问题已修复。两个机身固件版本均已通过实机测试。
-- R3 is now the only bundle. Remove `--target r2` from older commands. The four standalone modules remain available. The 1/60 manual shutter fix passed camera tests on v2.50 and v2.51.
+### 中文
+
+**GFX100 II v2.50 和 v2.51 均已通过 1/60 快门修复实机测试。** 在视频 S/M 档切换帧率后，180° 快门跟随会设置一次快门速度。此后可以从 1/60 向两边调节，退出菜单保留手动值。下一次改变帧率时恢复自动跟随。
+
+**R3 四合一成为唯一组合包**，包含 Open Gate 24P、8K 超采 4K、180° 快门跟随和 30 ms 白色波形图。
+
+- 原命令使用 `--target r2` 时，移除这两个参数即可默认构建 R3。四个独立功能仍可单独构建。
+- `--target all` 生成五份清单。加上 `--sd-card` 时只打包 R3。
+- 已使用旧版启动卡的用户，请用本版源码按机身固件版本重新构建，并成对替换 `ffboot.bin` 和 `marble_init.bin`。仅限 Slot 2 RAM-only。
+
+### English
+
+**The 1/60 shutter fix passed camera tests on GFX100 II v2.50 and v2.51.** After a frame-rate change in Movie S or M, you can now dial the shutter speed in either direction from 1/60. Your choice survives menu exit. Automatic 180° follow resumes on the next frame-rate change.
+
+**R3 is the only bundle.** It combines Open Gate 24P, 8K oversampled 4K, 180° shutter follow and the 30 ms white waveform.
+
+- Remove `--target r2` from older commands to build R3 by default. All four standalone targets remain available.
+- `--target all` builds five manifests. Adding `--sd-card` packages R3 only.
+- To update an existing card, rebuild from this source for your camera firmware and replace `ffboot.bin` and `marble_init.bin` together. Use Slot 2 only (RAM-only).
 
 ## v0.2.1 · 2026-12-16 · ETERNA 55 v1.20
 

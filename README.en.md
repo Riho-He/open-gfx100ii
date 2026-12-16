@@ -1,17 +1,16 @@
 # open-gfx100ii
 
-[简体中文](./README.md) | **English** | [Changelog](./CHANGELOG.md)
+[简体中文](./README.md) | **English** | [Changelog](./CHANGELOG.md) | [Release v0.2.2](https://github.com/Riho-He/open-gfx100ii/releases/tag/v0.2.2)
 
 ![open-gfx100ii R3 4-in-1 Video Quartet Overview](./docs/assets/01-overview-en.svg)
 
-> **Open-source, RAM-only (Slot 2) firmware enhancements for the FUJIFILM GFX100 II.**
+**v0.2.2 · 180° shutter fix** The fix passed camera tests on GFX100 II v2.50 and v2.51. After a frame-rate change, you can now dial away from 1/60 in either direction. Your choice holds until the next frame-rate change.
 
-> **Default 4-in-1 Video Quartet (`r3`)**: **True 4:3 Open Gate 24P**, **8K `1×1` → 4K 30P Hardware Oversampling**, **Reload-Safe 180° Shutter Angle Auto-Follow**, and **30 fps Fast Waveform (`30 ms`)**, running **together on a single Slot 2 SD card** with **zero NOR Flash / NVRAM writes**.<br>
-> **The 1/60 fix passed camera tests on v2.50 and v2.51.** The 180° shutter fix lets you dial away from 1/60 after a frame rate change.<br>
-> **Power off and eject the Slot 2 card to return immediately to 100% stock firmware.**
->
-> 🤖 **Not a developer?** → [**Copy our AI Agent Guided Deployment Prompt (`DEPLOY_PROMPT.md`, CN)**](./DEPLOY_PROMPT.md)  
-> 🏆 **Want detailed benchmarks & verified specs?** → [**Read the Achievements Showcase (`ACHIEVEMENTS.md`)**](./ACHIEVEMENTS.md)
+**R3 is the default and only bundle.** One Slot 2 card combines Open Gate 24P, 8K oversampled 4K, 180° shutter follow and the 30 ms white waveform. You can also build each feature separately.
+
+**Upgrading** Remove `--target r2` from older commands and rebuild for your camera firmware. For v2.51, add `--fw-version 2.51`. Replace `ffboot.bin` and `marble_init.bin` together from the same build. The patches run in RAM and leave NOR Flash and NVRAM untouched.
+
+[Build and prepare a card](#4-quick-start--one-command-local-build) · [AI deployment guide (Chinese)](./DEPLOY_PROMPT.md) · [Benchmarks and specifications](./ACHIEVEMENTS.md)
 
 ---
 
