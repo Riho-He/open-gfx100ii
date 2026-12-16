@@ -162,7 +162,7 @@ def assemble_follow_s() -> Dict[int, bytes]:
         0x01422990: "str w3, [x20, #0xffc]",
         0x01422A64: "adrp x3, #0x1df5000",
         0x01422A20: "ldr w0, [x3, #0xffc]",
-        0x01422A28: "str wzr, [x3, #0xffc]",
+        0x01422A28: "strh w1, [x3, #0xffe]",
         0x0141C3C4: "adrp x0, #0x297c000",
         0x0141C3C8: "ldp w0, w1, [x0, #0x28]",
         0x016EBC90: "adrp x20, #0x2a16000",

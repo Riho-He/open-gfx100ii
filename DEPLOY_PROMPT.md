@@ -37,12 +37,11 @@
        4. **30 帧高刷白色波形图**（从原厂 5 帧/`200 ms` 提升至最高 30 帧/`30 ms`）
      - 也告知用户：若暂时没有 ETERNA 55 固件或只需要单一功能，也可改选独立单功能卡（`fast-waveform` / `oversampled-4k` / `shutter-180` 三选一，无需 ETERNA 固件）。
    - **如果是 `2.51`**：
-     - 如实告知：当前源码已支持 `v2.51` 构建 `opengate-24p`、`r2`、`r3` 与 `fast-waveform`，但四者目前均处于**验证状态（双版本 Unicorn 模拟器仿真与逐字节审计已过，尚未实机测试）**。先核对检出的源码包含 `src/video_layout.py`；首次实机验证建议先做独立 `opengate-24p`，确认录像、对焦和回放正常后再测 `r2` / `r3`。
+     - 默认部署 **R3 四合一**，使用 `--fw-version 2.51`。1/60 快门修复已在 v2.50 和 v2.51 实机通过。仅在用户指定单项功能时改用独立包。
      - 无需 ETERNA 固件的独立单功能卡仍可三选一：
        - `fast-waveform`：30 帧高刷白色波形图（`30 ms`）
        - `oversampled-4k`：真 8K `1×1` 超采 4K（APS-H `1.52×`）
        - `shutter-180`：180° 快门角自动跟随
-     - 让用户确认要制作哪一个目标（或提醒不要随意自行降级机身，仅在明确选择后继续）。
    - **如果是其他版本（低于 `2.50` 或高于 `2.51`）**：
      - 立即停止构建流程，清晰告知当前仅支持 `v2.50` 与 `v2.51`，切勿强行制作启动卡。
 
@@ -53,7 +52,7 @@
 确认版本与目标后，向用户列出清晰的材料清单，逐项核对：
 
 1. **官方固件 `.DAT` 文件（用户自备，你负责帮用户算 SHA-256 核验）**：
-   - **部署 `v2.50` R3 四合一（或 `r2` / `opengate-24p`）需要 2 份**：
+   - **部署 `v2.50` R3 四合一（或 `opengate-24p`）需要 2 份**：
      - GFX100 II `v2.50` 官方固件（支持命名 `GFX100II_v2.50_GXUP0006.DAT` 或 `GXUP0006.DAT`）：
        - 字节数：`163,184,655`
        - SHA-256：`b5bba32fd98dc5f2364852d1007d1fe6c004216e601972d5760aae7f1254d6b1`
@@ -63,7 +62,7 @@
        - 两版共存时默认选 v1.20。指定文件用 `--eterna-dat <路径>`，在构建回执中核对 `eterna_version` 和 `eterna_sha256`。
    - **部署 `v2.50` 独立单功能（`fast-waveform` / `oversampled-4k` / `shutter-180`）只需要 1 份**：
      - 仅需上方 `GFX100II_v2.50_GXUP0006.DAT`（**不需要** ETERNA `.DAT`）。
-   - **部署 `v2.51` 的 `opengate-24p`、`r2` 或 `r3` 需要 2 份**。使用下方 v2.51 机身固件及上方任一受支持的 ETERNA 55 固件。
+   - **部署 `v2.51` 的 `opengate-24p` 或 `r3` 需要 2 份**。使用下方 v2.51 机身固件及上方任一受支持的 ETERNA 55 固件。
    - **部署 `v2.51` 独立单功能（`fast-waveform` / `oversampled-4k` / `shutter-180`）只需要 1 份**：
      - GFX100 II `v2.51` 官方固件（支持命名 `GFX100II_v2.51_GXUP0006.DAT` 或 `GXUP0006.DAT`）：
        - 字节数：`163,184,655`
@@ -204,11 +203,11 @@ cargo build --release -p fujimod-recovery --bin gfx100ii-sd-card
   python3 build.py --target r3 --fw-version 2.50 --firmware-dir firmware --out-dir build \
     --sd-card --packager "<PACKAGER>" --zip
   ```
-- **`v2.50` 其他目标（`r2` / `opengate-24p` / `oversampled-4k` / `shutter-180` / `fast-waveform`）**：
+- **`v2.50` 其他目标（`opengate-24p` / `oversampled-4k` / `shutter-180` / `fast-waveform`）**：
   将 `--target r3` 替换为对应目标即可。
-- **`v2.51` 目标（`opengate-24p` / `r2` / `r3` / `fast-waveform` / `oversampled-4k` / `shutter-180`）**：
+- **`v2.51` 默认 R3 四合一**：
   ```bash
-  python3 build.py --target <TARGET> --fw-version 2.51 --firmware-dir firmware --out-dir build \
+  python3 build.py --target r3 --fw-version 2.51 --firmware-dir firmware --out-dir build \
     --sd-card --packager "<PACKAGER>" --zip
   ```
 
@@ -291,7 +290,7 @@ cargo build --release -p fujimod-recovery --bin gfx100ii-sd-card
 
 根据用户本次部署的目标，只列出对应项目的验收方法，请用户实测并反馈结果：
 
-- **Open Gate 4:3（`3840×2880`，`v2.50` 与 `v2.51` 的 R3 / R2 / `opengate-24p`）**：
+- **Open Gate 4:3（`3840×2880`，`v2.50` 与 `v2.51` 的 R3 / `opengate-24p`）**：
   - 切到视频模式 → `动画设置` → `动画模式` → 选择原厂槽位 **`35mm (4.8K 3:2)`** → 帧率选 **`23.98P` 或 `24.00P`**，编码选 **ProRes 422 / LT / HQ**。
   - **生效标志**：屏幕实时取景立刻变为 **4:3 满幅中画幅大视野**（不再裁成 35mm）；半按快门或按 `AF-ON` 画面**不跳裁切**；录一段后机内可正常回放，文件分辨率为 `3840×2880`。
 - **真 8K `1×1` 超采 4K（`3840×2160`）**：

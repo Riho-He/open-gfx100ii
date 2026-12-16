@@ -1,4 +1,4 @@
-"""Standalone unit & integration test suite for the GFX100 II Video Trio release package."""
+"""Standalone unit & integration test suite for the GFX100 II Video Quartet release package."""
 
 from __future__ import annotations
 
@@ -90,7 +90,7 @@ class TestAArch64Helpers(unittest.TestCase):
 
 class TestMethod4LZSS(unittest.TestCase):
     def test_literal_roundtrip_inverted_and_plain(self) -> None:
-        payload = bytes(range(256)) * 3 + b"GFX100II-VIDEO-TRIO"
+        payload = bytes(range(256)) * 3 + b"GFX100II-VIDEO-QUARTET"
         for inv in (True, False):
             enc = encode_method4_literal_stream(payload, inverted=inv)
             dec = decode_method4_stream(enc, inverted=inv)
@@ -146,6 +146,20 @@ class TestReleaseAudit(unittest.TestCase):
         self.assertEqual(findings, [], f"Release audit failed: {findings}")
 
 
+class TestTargets(unittest.TestCase):
+    def test_only_quartet_and_individual_modules(self):
+        import build as cli
+        from contextlib import redirect_stderr
+        from io import StringIO
+
+        parser = cli.build_arg_parser()
+        self.assertEqual(parser.parse_args([]).target, "r3")
+        self.assertEqual(parser.parse_args(["--fw-version", "2.51"]).target, "r3")
+        self.assertEqual(set(cli.TARGETS), {"r3", "opengate-24p", "oversampled-4k", "shutter-180", "fast-waveform"})
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            parser.parse_args(["--target", "r2"])
+
+
 class TestOptionalEndToEndBuild(unittest.TestCase):
     @unittest.skipUnless(
         os.environ.get("GFX_FIRMWARE_DIR"),
@@ -155,7 +169,7 @@ class TestOptionalEndToEndBuild(unittest.TestCase):
         import build as cli
 
         fw_dir = Path(os.environ["GFX_FIRMWARE_DIR"]).resolve()
-        with tempfile.TemporaryDirectory(prefix="gfx_trio_test_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="gfx_quartet_test_") as tmp:
             out_dir = Path(tmp)
             receipt_250 = cli.run_build(
                 cli.build_arg_parser().parse_args(
@@ -164,9 +178,8 @@ class TestOptionalEndToEndBuild(unittest.TestCase):
             )
             self.assertEqual(
                 set(receipt_250["manifests"].keys()),
-                {"opengate-24p", "oversampled-4k", "shutter-180", "fast-waveform", "r2", "r3"},
+                {"opengate-24p", "oversampled-4k", "shutter-180", "fast-waveform", "r3"},
             )
-            self.assertEqual(receipt_250["manifests"]["r2"]["total_words"], 868)
             self.assertEqual(receipt_250["manifests"]["r3"]["total_words"], 908)
             self.assertEqual(receipt_250["manifests"]["r3"]["wave_ms"], 30)
             self.assertEqual(receipt_250["manifests"]["fast-waveform"]["words"], 45)
@@ -178,8 +191,7 @@ class TestOptionalEndToEndBuild(unittest.TestCase):
 
             self.check_video_targets(receipt_250, (
                 "a3f9525cbe9442ef1ebd96dc5f6ba2996addadcd8a9e1aa74ee12aec759e9dfa",
-                "8323d9e859eb7656d001cc8cc58c93d6009db68adb0bbc0ae6b48b19c84f26b1",
-                "f8ac9e6f507a55a939832c8e1176fa21fd1daf42ccc485b8e2b12f470703f01b",
+                "62d2736d60c9040c725cfbd357ecc423ee6b39bee627806a747a2bfebda729e7",
             ))
 
             if (fw_dir / "GFX100II_v2.51_GXUP0006.DAT").is_file():
@@ -208,15 +220,14 @@ class TestOptionalEndToEndBuild(unittest.TestCase):
                 )
                 self.check_video_targets(receipt_251, (
                     "df2d3e3a64c187980833c77ea7bd9c7c49061e67dd36a8098174c47bc0ead887",
-                    "9f93c9ec43f12a6d1367c58f81592e7b32e84f3a2efa9deb4b070f7f224af47c",
-                    "c83a6b0970c34a8d5bd3ba09903af53cc6e3beec76506e8bf641a8a18f8b6315",
+                    "ddb4281f0afcfacf6e98d440f22111093d646997721fc92dd229fc58d937fcfa",
                 ))
 
     def check_video_targets(self, receipt, digests):
         self.assertIsNotNone(receipt["eterna_dat"])
         spec = SUPPORTED_FIRMWARES[f"eterna55-{receipt['eterna_version']}"]
         self.assertEqual(receipt["eterna_sha256"], spec.expected_sha256)
-        for key, digest in zip(("opengate-24p", "r2", "r3"), digests, strict=True):
+        for key, digest in zip(("opengate-24p", "r3"), digests, strict=True):
             item = receipt["manifests"][key]
             self.assertEqual(item["version"], receipt["firmware_version"])
             self.assertEqual(item["sha256"], digest, key)

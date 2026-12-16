@@ -1,5 +1,11 @@
 # 更新日志 · Changelog
 
+## 2026-12-16 · R3 四合一 · Unreleased
+
+- R3 是 v2.50 和 v2.51 唯一的组合包。原来使用 `--target r2` 的命令请去掉这个参数。四个独立目标保留，`all` 生成五份清单，制卡时选用 R3。
+- 180° 快门跟随后，手动调速卡在 1/60 的问题已修复。两个机身固件版本均已通过实机测试。
+- R3 is now the only bundle. Remove `--target r2` from older commands. The four standalone modules remain available. The 1/60 manual shutter fix passed camera tests on v2.50 and v2.51.
+
 ## v0.2.1 · 2026-12-16 · ETERNA 55 v1.20
 
 构建 Open Gate、R2 或 R3 时，现在可以直接使用[富士官网](https://www.fujifilm-x.com/global/support/download/firmware/cameras/gfx-eterna-55/)提供的 **GFX ETERNA 55 v1.20**，无需再找 v1.10。感谢 @CarpYang 在 [#1](https://github.com/Riho-He/open-gfx100ii/issues/1) 中反馈。

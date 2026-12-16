@@ -13,10 +13,10 @@ Examples:
   # Build standalone 30 fps Fast Waveform (30 ms) for v2.50 or v2.51 (no ETERNA DAT required):
   python3 build.py --target fast-waveform --fw-version 2.50 --firmware-dir firmware --out-dir build
 
-  # Build all v2.50 standalone manifests + R2 Trio + R3 4-in-1 Quartet:
+  # Build all v2.50 standalone manifests + R3 4-in-1 Quartet:
   python3 build.py --target all --fw-version 2.50 --firmware-dir firmware --out-dir build
 
-  # Build all v2.51 manifests including Open Gate, R2 and R3 (ETERNA DAT required):
+  # Build all v2.51 manifests including Open Gate and R3 (ETERNA DAT required):
   python3 build.py --target all --fw-version 2.51 --firmware-dir firmware --out-dir build
 
   # Package verified 4-in-1 Slot 2 SD card files using external `fujimod` packager:
@@ -37,8 +37,7 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.bundle_r2 import (  # noqa: E402
-    build_r2_video_trio,
+from src.bundle_r3 import (  # noqa: E402
     build_r3_video_quartet,
     derive_slot2_recipe,
     package_slot2_sd_card,
@@ -49,6 +48,8 @@ from src.opengate_24p import build_opengate_24p  # noqa: E402
 from src.oversampled_4k import build_oversampled_4k  # noqa: E402
 from src.shutter_180.builder import build_shutter_180  # noqa: E402
 
+DEFAULT_TARGET = "r3"
+TARGETS = ("opengate-24p", "oversampled-4k", "shutter-180", "fast-waveform", DEFAULT_TARGET)
 DEFAULT_RECIPE_V250 = ROOT / "recipes" / "gfx100ii_v250_slot2.json"
 
 
@@ -74,13 +75,11 @@ def run_build(args: argparse.Namespace) -> dict:
     gfx_dat = Path(args.gfx_dat).resolve() if args.gfx_dat else None
     eterna_dat = Path(args.eterna_dat).resolve() if args.eterna_dat else None
 
-    target: str = args.target
-    if target == "all":
-        targets = ["opengate-24p", "oversampled-4k", "shutter-180", "fast-waveform", "r2", "r3"]
-    else:
-        targets = [target]
-
-    needs_eterna = any(t in ("opengate-24p", "r2", "r3") for t in targets)
+    target = args.target
+    if target not in (*TARGETS, "all"):
+        raise ValueError(f"Unsupported build target: {target}")
+    targets = TARGETS if target == "all" else (target,)
+    needs_eterna = any(t in ("opengate-24p", DEFAULT_TARGET) for t in targets)
 
     print(f"[build] Loading official GFX100 II v{fw_ver} firmware (.DAT)...")
     gfx: FirmwareImage = load_firmware_image(
@@ -148,18 +147,6 @@ def run_build(args: argparse.Namespace) -> dict:
                 f"({meta['sec5_writes']} sec5, {meta['sec6_writes']} sec6), sha256={digest[:16]}..."
             )
 
-        elif item == "r2":
-            assert et is not None
-            words, _sec5, meta = build_r2_video_trio(gfx, et, version=fw_ver)
-            path = out_dir / f"r2_video_trio_{tag}.ram_patches.json"
-            digest = _write_manifest(path, words)
-            manifests[item] = {"path": str(path), "sha256": digest, **meta}
-            print(
-                f"[PASS] {path.name}: {len(words)} words "
-                f"(og={meta['og_words']} [3 chained], shutter={meta['shutter_words']} [verbatim], "
-                f"os4k_cave_free={meta['os4k_cave_free_bytes']} B), sha256={digest[:16]}..."
-            )
-
         elif item == "r3":
             assert et is not None
             words, _sec5, meta = build_r3_video_quartet(gfx, et, version=fw_ver, wave_ms=30)
@@ -168,7 +155,7 @@ def run_build(args: argparse.Namespace) -> dict:
             manifests[item] = {"path": str(path), "sha256": digest, **meta}
             print(
                 f"[PASS] {path.name}: {len(words)} words "
-                f"(r2={meta['r2_words']} [1 tail-branch], fast-waveform={meta['fast_waveform_words']} "
+                f"(base={meta['base_words']} [1 tail-branch], fast-waveform={meta['fast_waveform_words']} "
                 f"[{meta['wave_ms']} ms / {meta['nominal_max_fps']} fps], cave_free={meta['cave_free_bytes']} B), "
                 f"sha256={digest[:16]}..."
             )
@@ -178,7 +165,7 @@ def run_build(args: argparse.Namespace) -> dict:
     if args.sd_card:
         if not args.packager:
             raise ValueError("--sd-card requires `--packager /path/to/gfx100ii-sd-card` (built from fujimod).")
-        sd_target = "r3" if "r3" in manifests else ("r2" if "r2" in manifests else targets[-1])
+        sd_target = DEFAULT_TARGET if target == "all" else target
         patch_path = Path(manifests[sd_target]["path"])
         recipe_path = Path(args.recipe).resolve() if args.recipe else DEFAULT_RECIPE_V250
         recipe_bytes = None if args.recipe else derive_slot2_recipe(recipe_path, gfx, fw_ver)
@@ -208,13 +195,13 @@ def run_build(args: argparse.Namespace) -> dict:
 
 def build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        description="Locally synthesize GFX100 II Video Trio RAM-only patch manifests from official Fujifilm .DAT files."
+        description="Locally synthesize GFX100 II Video Quartet RAM-only patch manifests from official Fujifilm .DAT files."
     )
     p.add_argument(
         "--target",
-        choices=("r3", "r2", "all", "opengate-24p", "oversampled-4k", "shutter-180", "fast-waveform"),
-        default="r3",
-        help="Build target (default: r3 4-in-1 Video Quartet; use `r2` for trio or `fast-waveform` standalone).",
+        choices=(*TARGETS, "all"),
+        default=DEFAULT_TARGET,
+        help="Default: r3 (4-in-1). With all, build all five manifests and package r3.",
     )
     p.add_argument(
         "--fw-version",

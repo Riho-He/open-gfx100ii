@@ -81,7 +81,7 @@ REQUIRED_FILES = (
     "src/fast_waveform/__init__.py",
     "src/fast_waveform/wave.S",
     "src/fast_waveform/builder.py",
-    "src/bundle_r2.py",
+    "src/bundle_r3.py",
 )
 
 

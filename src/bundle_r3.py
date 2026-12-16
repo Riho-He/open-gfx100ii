@@ -1,16 +1,18 @@
-"""Clean-room R2 Video Trio merger & byte-exact Slot 2 SD card packaging auditor.
+"""Clean-room R3 Video Quartet merger & byte-exact Slot 2 SD card packaging auditor.
 
-Combines the three video modules into a single zero-conflict RAM-only manifest
+Combines four video modules into a single zero-conflict RAM-only manifest
 for GFX100 II v2.50 and v2.51:
   1. `opengate-24p`   (3840x2880 4:3 Open Gate @ 23.98P & 24.00P, 0.000 ppm dual-HTS, PDAF, playback)
   2. `oversampled-4k` (7680x4320 1x1 -> 3840x2160 2.000x hardware RZL2 oversampling @ 23.98..29.97P)
   3. `shutter-180`    (reload-safe 180-degree shutter speed auto-follow in Movie S/M manual mode)
+  4. `fast-waveform`  (30 ms white waveform refresh)
 
 Coexistence architecture inside Section 4 RX cave `[0x016F5368, 0x016F6000)` (3,224 B total):
   - `[0x016F5368 .. 0x016F53F0)`: `opengate-24p` pre-cave (2 chain links to `oversampled-4k` AF stubs)
   - `[0x016F53F0 .. 0x016F5400)`: `shutter-180` tail (100% verbatim; volatile state at `0x01DF5FFC`)
   - `[0x016F5400 .. 0x016F5BFC)`: `opengate-24p` trampoline + sec5/sec6 tables + PDAF/FOV (1 chain link at `0x016F5434`)
-  - `[0x016F5C00 .. 0x016F5D38)`: `oversampled-4k` leaf apply helper + 11 sec5 pairs + 4 stubs (312 B; 712 B free)
+  - `[0x016F5C00 .. 0x016F5D38)`: `oversampled-4k` leaf apply helper + 11 sec5 pairs + 4 stubs (312 B)
+  - `[0x016F5F00 .. 0x016F5FA0)`: waveform installer (160 B, 552 B free across both gaps)
 """
 
 from __future__ import annotations
@@ -64,12 +66,12 @@ OG_AF5_BNE_SITE = 0x016F5394
 OG_AF4_BNE_SITE = 0x016F53C4
 
 
-def build_r2_video_trio(
+def _assemble_video_base(
     gfx: FirmwareImage,
     et: FirmwareImage,
     version: str = "2.50",
 ) -> Tuple[List[dict], List[Tuple[int, int, str]], dict]:
-    """Synthesize the merged R2 Video Trio RAM patch manifest with ironclad non-regression checks."""
+    """Prepare Open Gate, oversampling and shutter words for the waveform chain."""
     layout = video_layout(gfx, version)
     og_words, _og_sec5, _og_meta = build_opengate_24p(gfx, et, version=version)
     os4k_words, _os4k_sec5, _os4k_meta = os4k.build_oversampled_4k(gfx, version=version)
@@ -302,21 +304,21 @@ def build_r3_video_quartet(
     version: str = "2.50",
     wave_ms: int = FW_DEFAULT_MS,
 ) -> Tuple[List[dict], List[Tuple[int, int, str]], dict]:
-    """Synthesize the merged R3 4-in-1 Video Quartet manifest (R2 Video Trio + 30 fps Fast Waveform).
+    """Synthesize the merged R3 4-in-1 Video Quartet manifest.
 
     Chains `os4k_apply`'s final `ret` (`0x016F5C28`) via a single tail-branch `b #0x16f5f00` into
     `fast-waveform`'s 40-word tail installer at `[0x016F5F00, 0x016F5FA0)`. Keeps 867/868 words of
-    R2 bit-identical, preserves `w19` (`load_section5` return status) and the 32-byte Section 5
+    the base unchanged, preserves `w19` (`load_section5` return status) and the 32-byte Section 5
     Waveform fingerprint guard, and leaves 552 B of Section 4 cave RAM free.
     """
-    r2_words, os4k_sec5_pairs, r2_meta = build_r2_video_trio(gfx, et, version=version)
+    base_words, os4k_sec5_pairs, base_meta = _assemble_video_base(gfx, et, version=version)
     fw_words, fw_meta = build_fast_waveform_tail(gfx, version=version, wave_ms=wave_ms)
 
     word_map: Dict[int, Tuple[int, int]] = {
-        int(w["address"]): (int(w["old"]), int(w["new"])) for w in r2_words
+        int(w["address"]): (int(w["old"]), int(w["new"])) for w in base_words
     }
 
-    # Verify zero Section 5 overlap between R2 (`og-24p` + `os4k`) and `fast-waveform`
+    # Verify zero Section 5 overlap between the base (`og-24p` + `os4k`) and `fast-waveform`
     sec5_addrs = {addr for addr, _val, _desc in os4k_sec5_pairs}
     t = 0x016F5450
     while t in word_map:
@@ -334,23 +336,23 @@ def build_r3_video_quartet(
     # Append 40-word tail-chained Fast Waveform block into `[0x016F5F00, 0x016F5FA0)` (strictly disjoint)
     for w in fw_words:
         a, o, n = int(w["address"]), int(w["old"]), int(w["new"])
-        assert a not in word_map, f"fast-waveform overlaps R2 @ {a:#x}"
+        assert a not in word_map, f"fast-waveform overlaps video base @ {a:#x}"
         assert o == 0 and gfx.unpack("<I", a)[0] == 0, f"non-zero cave @ {a:#x}"
         word_map[a] = (o, n)
 
-    # Non-regression guard: 867/868 R2 words MUST stay bit-identical
-    r2_ref = {int(w["address"]): int(w["new"]) for w in r2_words}
-    changed_r2 = {a for a, n in r2_ref.items() if word_map[a][1] != n}
-    assert changed_r2 == {OS4K_APPLY_RET_SITE}, f"unexpected R2 mutation: {[hex(a) for a in changed_r2]}"
+    # Non-regression guard: 867/868 base words MUST stay bit-identical
+    base_ref = {int(w["address"]): int(w["new"]) for w in base_words}
+    changed_base = {a for a, n in base_ref.items() if word_map[a][1] != n}
+    assert changed_base == {OS4K_APPLY_RET_SITE}, f"unexpected base mutation: {[hex(a) for a in changed_base]}"
     assert SHUTTER_STATE_VA not in word_map
 
     all_words = [{"address": a, "old": o, "new": n} for a, (o, n) in sorted(word_map.items())]
     for w in all_words:
         assert w["address"] % 4 == 0 and SEC4_INIT_LO <= w["address"] < SEC4_INIT_HI
 
-    r2_cave_end = int(r2_meta["os4k_cave_end"], 16)
+    base_cave_end = int(base_meta["os4k_cave_end"], 16)
     fw_cave_end = int(fw_meta["cave_end"], 16)
-    assert r2_cave_end <= FW_CAVE_ADDR and fw_cave_end <= CAVE_END
+    assert base_cave_end <= FW_CAVE_ADDR and fw_cave_end <= CAVE_END
 
     sec5_all = [
         *os4k_sec5_pairs,
@@ -359,15 +361,15 @@ def build_r3_video_quartet(
     meta = {
         "version": version,
         "total_words": len(all_words),
-        "r2_words": len(r2_words),
-        "r2_chained_words": 1,
+        "base_words": len(base_words),
+        "base_chained_words": 1,
         "fast_waveform_words": len(fw_words),
         "wave_ms": wave_ms,
         "nominal_max_fps": fw_meta["nominal_max_fps"],
         "wave_limit_va": fw_meta["wave_limit_va"],
         "fw_cave_start": fw_meta["cave_start"],
         "fw_cave_end": fw_meta["cave_end"],
-        "cave_free_bytes": (FW_CAVE_ADDR - r2_cave_end) + (CAVE_END - fw_cave_end),
+        "cave_free_bytes": (FW_CAVE_ADDR - base_cave_end) + (CAVE_END - fw_cave_end),
     }
     return all_words, sec5_all, meta
 

@@ -10,7 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from src.bundle_r2 import build_r2_video_trio, build_r3_video_quartet
+from src.bundle_r3 import build_r3_video_quartet
 from src.firmware_dat import FirmwareImage, SUPPORTED_FIRMWARES, load_firmware_image
 from src.opengate_24p import build_opengate_24p, read_eterna_rows
 from src.video_layout import video_layout
@@ -70,10 +70,9 @@ class TestVideoModes(unittest.TestCase):
             og, writes, _ = build_opengate_24p(gfx, et, version)
             with self.subTest(version=version, target="opengate-24p"):
                 self.replay(gfx, og, writes, False, False)
-            for build in (build_r2_video_trio, build_r3_video_quartet):
-                with self.subTest(version=version, target=build.__name__):
-                    words, extra, _ = build(gfx, et, version)
-                    self.replay(gfx, words, writes + extra, True, build is build_r3_video_quartet)
+            with self.subTest(version=version, target="r3"):
+                words, extra, _ = build_r3_video_quartet(gfx, et, version)
+                self.replay(gfx, words, writes + extra, True, True)
 
     def replay(self, gfx, words, writes, bundle, wave):
         from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_ARM

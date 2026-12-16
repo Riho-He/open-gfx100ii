@@ -4,9 +4,10 @@
 
 ![open-gfx100ii R3 4-in-1 Video Quartet Overview](./docs/assets/01-overview-en.svg)
 
-> **Open-source, RAM-only (Slot 2) firmware enhancements for the FUJIFILM GFX100 II.**  
-> **v0.2.1 — The 4-in-1 Video Quartet (`r3`)**: **True 4:3 Open Gate 24P**, **8K `1×1` → 4K 30P Hardware Oversampling**, **Reload-Safe 180° Shutter Angle Auto-Follow**, and **30 fps Fast Waveform (`30 ms`)**, running **together on a single Slot 2 SD card** with **zero NOR Flash / NVRAM writes**.<br>
-> **Firmware status**: `v2.50` is fully camera-verified; `v2.51` full builds (Open Gate / R2 / R3 / Fast Waveform) are in **testing status** (**Unicorn ARM64 emulator & byte-exact CRC32 audits passed**, pending real-camera verification).  
+> **Open-source, RAM-only (Slot 2) firmware enhancements for the FUJIFILM GFX100 II.**
+
+> **Default 4-in-1 Video Quartet (`r3`)**: **True 4:3 Open Gate 24P**, **8K `1×1` → 4K 30P Hardware Oversampling**, **Reload-Safe 180° Shutter Angle Auto-Follow**, and **30 fps Fast Waveform (`30 ms`)**, running **together on a single Slot 2 SD card** with **zero NOR Flash / NVRAM writes**.<br>
+> **The 1/60 fix passed camera tests on v2.50 and v2.51.** The 180° shutter fix lets you dial away from 1/60 after a frame rate change.<br>
 > **Power off and eject the Slot 2 card to return immediately to 100% stock firmware.**
 >
 > 🤖 **Not a developer?** → [**Copy our AI Agent Guided Deployment Prompt (`DEPLOY_PROMPT.md`, CN)**](./DEPLOY_PROMPT.md)  
@@ -22,13 +23,13 @@
 | **8K `1×1` → 4K Oversampling**<br>(`oversampled-4k`) | **Replaces `Premista (5.4K 17:9)` @ `23.98–29.97P`**<br>*(LCD menu label stays `Premista 5.4K`)* | **APS-H** — **GF `1.52×`** (`1.5167×`) / **`1.25×` 35mm eq.** (`28.9 × 16.2 mm`, **`469 mm²`**, diag `33.1 mm`; **32.6%** of GFX 4:3, **43.5%** of GFX 16:9, **1.35×** Super35, **1.51×** APS-C) | Unmodified stock `SPI 12` **7680×4320 `1×1`** full-pixel readout → **3840×2160** (`2.000×` integer hardware RZL2 downscale), **23.98 / 24 / 25 / 29.97P**, **H.265 4:2:2 10-bit** & **ProRes**, native 4K playback | `v2.50`, `v2.51` | **Verified** |
 | **180° Shutter Angle Follow**<br>(`shutter-180`) | **Replaces NO resolution slot** — global in Movie **S / M** manual shutter (HF Flickerless OFF, High Speed Rec OFF) | Works across **all** stock & modded video modes | Auto-tracks **180° shutter** on FPS change (`23.98/24→1/48`, `25→1/50`, `29.97→1/60`, `50→1/100`, `59.94→1/120`), preserves manual dial override, survives menu-exit parameter rebuilds via volatile RAM (`0x01DF5FFC`) | `v2.50`, `v2.51` | **Verified** |
 | **Fast Waveform — 30 fps**<br>(`fast-waveform`) | **Replaces NO shooting mode** — accelerates stock **white Waveform** via the native menu (no new toggle / UI text changes) | Works across **all** stock & modded video modes *(white Waveform only; Parade & Vectorscope stay stock `200 ms`)* | Clamps refresh interval from stock **`200 ms` (~5 fps)** down to **`30 ms` (up to `30 fps`** — `30 fps` @ 30/60 Hz input, `24 fps` @ 24 Hz; **6× stock**); preserves all 4 layouts, 17 stock calc params, busy guard, resource-failure retry, 32-bit timer wraparound, OFF bypass & 32-byte boot fingerprint guard (`0` FP/SIMD) | `v2.50` / `v2.51` | **`v2.50` Verified**<br>`v2.51` Testing (emulator passed, pending camera) |
-| **R3 4-in-1 Video Quartet**<br>(`r3`, Default) | **All 4 active together on ONE card**; all other stock modes untouched (`8K`, `DCI 8K`, `4K HQ`, `4K`, `DCI 4K`, `FHD`, Stills) | **Open Gate 4:3** + **APS-H 8K→4K** + **180° Shutter** + **30 fps Waveform** all active on one Slot 2 SD card | Zero-conflict coexistence in `908` Section 4 words (`552 B` cave still free), `0` FP/SIMD instructions, `0` NOR/NVRAM writes, full 4-module Unicorn + byte-exact SD audit verified | `v2.50` / `v2.51` | **`v2.50` Verified**<br>`v2.51` Testing (emulator passed, pending camera) |
+| **R3 4-in-1 Video Quartet**<br>(`r3`, Default) | **All 4 active together on ONE card**; all other stock modes untouched (`8K`, `DCI 8K`, `4K HQ`, `4K`, `DCI 4K`, `FHD`, Stills) | **Open Gate 4:3** + **APS-H 8K→4K** + **180° Shutter** + **30 fps Waveform** all active on one Slot 2 SD card | Zero-conflict coexistence in `908` Section 4 words (`552 B` cave still free), `0` FP/SIMD instructions, `0` NOR/NVRAM writes, full 4-module Unicorn + byte-exact SD audit verified | `v2.50` / `v2.51`  | **1/60 fix verified on both versions** |
 
 > **Why do the menu names stay `35mm 4.8K 3:2` and `Premista 5.4K`?**  
 > To stay minimal and 100% safe across all camera languages, these patches do **not** modify Fujifilm's UI text strings. Instead, they hijack two rarely used cinema-crop slots (`35mm 4.8K 3:2` and `Premista 5.4K`) while leaving every everyday mode (**`8K`**, **`DCI 8K`**, **`4K HQ`**, **`4K`**, **`DCI 4K`**, **`FHD`**, and all **Still Photo** modes) **100% untouched**. See [Section 2](#2-on-camera-usage--slot-mapping) below for step-by-step selection instructions.
 >
-> **Building for `v2.51` (Testing Status — Emulator Verified)**  
-> `--fw-version 2.51` now supports **`opengate-24p`**, **`r2`**, and **`r3`** (plus standalone `fast-waveform`, `oversampled-4k`, and `shutter-180`, which do not require `ETERNA_GXUP0009.DAT`). The `v2.51` Open Gate / R2 / R3 and Fast Waveform builds are marked as **testing status**: **dual-version Unicorn ARM64 emulation and byte-exact CRC32 audits passed, pending real-camera testing**. Start with standalone `opengate-24p` first to confirm recording, AF, and playback before trying `r2` / `r3`. The default remains `v2.50` R3 (all six `v2.50` manifests remain byte-identical); never mix boot files across firmware versions.
+> **Choose the matching camera firmware.**
+> Both versions default to R3. Use `--fw-version 2.51` for v2.51. The default firmware is v2.50. With `--target all --sd-card` the builder generates five manifests and packages R3. Always use both startup files from the same package.
 
 ### Active CMOS Area Reference (GFX100 II `3.76 µm` Pitch)
 
@@ -89,9 +90,9 @@ After booting, select each feature directly from the unmodified stock menu:
 - **`clang`** with AArch64 assembler support (needed to assemble `src/shutter_180/follow.S` and `src/fast_waveform/wave.S`; on macOS: `xcode-select --install`, on Linux: `sudo apt install clang`, on Windows: `winget install LLVM.LLVM` or WSL2)
 - **Rust `>= 1.88`** (`cargo` / `rustc`, edition 2024 — only required in Step 3 to build the external `gfx100ii-sd-card` packager binary from upstream `justjake/fujimod`)
 - Official FUJIFILM `.DAT` updaters placed in a local `firmware/` folder (gitignored):
-  - **Required for `v2.50` targets (`r3`, `r2`, `fast-waveform`, `oversampled-4k`, `shutter-180`, `opengate-24p`)**: `GFX100II_v2.50_GXUP0006.DAT` (SHA-256 `b5bba32fd98dc5f2364852d1007d1fe6c004216e601972d5760aae7f1254d6b1`)
+  - **Required for `v2.50` targets (`r3`, `fast-waveform`, `oversampled-4k`, `shutter-180`, `opengate-24p`)**: `GFX100II_v2.50_GXUP0006.DAT` (SHA-256 `b5bba32fd98dc5f2364852d1007d1fe6c004216e601972d5760aae7f1254d6b1`)
   - **Required for all v2.51 targets** — `GFX100II_v2.51_GXUP0006.DAT` (SHA-256 `cae1d15051466b1fb1467e5910269a4056aba05ad7c0c3181668bc78530cbc59`)
-- **For either camera version**, `opengate-24p`, `r2`, `r3` and `all` also need one [official GFX ETERNA 55 updater](https://www.fujifilm-x.com/global/support/download/firmware/cameras/gfx-eterna-55/). Keep the filename `GXUP0009.DAT`. Standalone `fast-waveform`, `oversampled-4k` and `shutter-180` builds skip this file.
+- **For either camera version**, `opengate-24p`, `r3` and `all` also need one [official GFX ETERNA 55 updater](https://www.fujifilm-x.com/global/support/download/firmware/cameras/gfx-eterna-55/). Keep the filename `GXUP0009.DAT`. Standalone `fast-waveform`, `oversampled-4k` and `shutter-180` builds skip this file.
   - v1.20 · SHA-256 `342af015a4dc0d301f3aa45fb6402b910b2221bf0bfe3c0192fd1801cda2f3f3`
   - v1.10 · SHA-256 `d1a28cace1bafba6155dda60063ec55997bc40fae22a77fc32c98e2ee64c7193`
 
@@ -109,23 +110,22 @@ pip install -r requirements.txt
 
 ```bash
 # Default: build the unified R3 4-in-1 Video Quartet (Open Gate 24P + 8K->4K + 180° Shutter + 30 fps Fast Waveform) for v2.50
-python3 build.py --target r3 --firmware-dir firmware --out-dir build
+python3 build.py --firmware-dir firmware --out-dir build
 
 # Build standalone 30 fps Fast Waveform (30 ms) for v2.50 or v2.51 (no ETERNA .DAT needed)
 python3 build.py --target fast-waveform --fw-version 2.50 --firmware-dir firmware --out-dir build
 python3 build.py --target fast-waveform --fw-version 2.51 --firmware-dir firmware --out-dir build
 
-# Build all v2.50 standalone manifests + R2 Trio + R3 4-in-1 Quartet at once
+# Build all v2.50 standalone manifests + R3 4-in-1 Quartet at once
 python3 build.py --target all --fw-version 2.50 --firmware-dir firmware --out-dir build
 
-# v2.51 standalone OG and all six manifests (both require ETERNA)
+# v2.51 standalone OG and all five manifests (both require ETERNA)
 python3 build.py --target opengate-24p --fw-version 2.51 --firmware-dir firmware --out-dir build
 python3 build.py --target all --fw-version 2.51 --firmware-dir firmware --out-dir build
 ```
 
 Generated manifests and a SHA-256 build receipt are written to `./build/` (gitignored):
 - `build/r3_video_quartet_v250.ram_patches.json` / `r3_video_quartet_v251.ram_patches.json` *(`908` words — unified 4-in-1 single-card default)*
-- `build/r2_video_trio_v250.ram_patches.json` / `r2_video_trio_v251.ram_patches.json` *(`868` words — previous 3-in-1 bundle)*
 - `build/fast_waveform_v250.ram_patches.json` / `fast_waveform_v251.ram_patches.json` *(`45` words — standalone 30 ms / up to 30 fps)*
 - `build/opengate_24p_v250.ram_patches.json` / `opengate_24p_v251.ram_patches.json`
 - `build/oversampled_4k_v250.ram_patches.json` / `oversampled_4k_v251.ram_patches.json`
@@ -218,12 +218,12 @@ This produces `fujimod/target/release/gfx100ii-sd-card` (`gfx100ii-sd-card.exe` 
 4. Return to `open-gfx100ii` and package your Slot 2 SD card files:
 
 ```bash
-# v2.51 test card. Choose one of opengate-24p, r2 or r3.
-python3 build.py --target opengate-24p --fw-version 2.51 --firmware-dir firmware --out-dir build \
+# v2.51 R3 4-in-1
+python3 build.py --fw-version 2.51 --firmware-dir firmware --out-dir build \
   --sd-card --packager ../fujimod/target/release/gfx100ii-sd-card --zip
 
 # Package the unified R3 4-in-1 Video Quartet (v2.50 — all 4 features on ONE SD card)
-python3 build.py --target r3 --firmware-dir firmware --out-dir build \
+python3 build.py --firmware-dir firmware --out-dir build \
   --sd-card --packager ../fujimod/target/release/gfx100ii-sd-card --zip
 
 # Or package standalone 30 fps Fast Waveform (supports both v2.50 and v2.51)
@@ -318,7 +318,7 @@ open-gfx100ii/
 │   ├── fast_waveform/
 │   │   ├── wave.S                   # 30 ms (up to 30 fps) white Waveform clamp assembly (standalone & R3 tail-chained)
 │   │   └── builder.py               # Clean-room fast-waveform builder & 32-byte fingerprint verifier (v2.50/v2.51)
-│   └── bundle_r2.py                 # R2 Trio & R3 4-in-1 Quartet merger, v2.50/v2.51 recipe derivation & SD auditor
+│   └── bundle_r3.py                 # R3 4-in-1 Quartet merger, v2.50/v2.51 recipe derivation & SD auditor
 ├── scripts/
 │   └── release_audit.py             # Pre-push copyright, binary, privacy & syntax self-check gate
 └── tests/
@@ -330,7 +330,7 @@ open-gfx100ii/
 
 ## 8. Roadmap
 
-The local builder supports R3, R2, and all standalone modules on both `v2.50` and `v2.51` (`v2.51` Open Gate / R2 / R3 and Fast Waveform builds are in **testing status** — Unicorn emulator & byte-exact audits passed, pending real-camera verification). Planned work includes:
+Both firmware versions support R3 and the four standalone modules. Planned work includes the following.
 
 - **Autofocus Enhancements**: Real-camera-verified subject recognition and tracking AF improvements (coexisting on the same card as video modules)
 - **Color & Monitoring Tools**: Hardware 3D LUT support and additional scopes / monitoring workflow enhancements

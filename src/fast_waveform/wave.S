@@ -1,6 +1,6 @@
 // GXUP0006 Slot 2 Fast Waveform patch (30 ms / up to 30 fps).
 // - Default (standalone): runs stock Section 5 loader first, verifies 32-byte fingerprint, installs branch.
-// - With TAIL_INSTALL=1 (chained after R2 trampoline): leaf tail-call; caller already ran load_section5
+// - With TAIL_INSTALL=1 (chained after the oversampling helper): leaf tail-call; caller already ran load_section5
 //   and preserves its status in w19; x30 holds return address to the trampoline epilogue.
 .text
 install:

@@ -37,7 +37,7 @@ commit:
 
 .org 0x0141c3b4 - base
     // When 0x54f == 1, the vendor would round 48/50 to 60 and
-    // 100/120 to 125. Suppress that second setter only for this event.
+    // 80 to 60, 100/120 to 125. Protect a matched follow or its manual handoff.
     ldr w1, [sp, #0x30]
     cbnz w1, . + (0x0141b894 - base - (. - start))
     bl . + (0x013d67f0 - base - (. - start))
@@ -112,25 +112,26 @@ resolved:
     adrp x19, #0x9d3000              // 0x01df5000 (initialized RW)
     ldr w20, [x19, #0xffc]
     adrp x21, #0x155a000
-    ldr w22, [x21, #0x28]
+    ldp w22, w4, [x21, #0x28]
     cmp w22, #0x2d
     b.ne forget
-    ldr w22, [x21, #0x2c]
-    orr w3, w22, w3, lsl #16
+    orr w3, w4, w3, lsl #16
     ldr w22, [x21, #0x690]
     orr w3, w3, w22, lsl #8
     cbz w20, read_done
     cmp w2, #74
-    b.hi forget
     ldr w22, [x21, #0x910]
     cbnz w22, forget
     adrp x22, #0x15f4000
     ldr w22, [x22, #0x180]
-    cmp w22, #1
+    ccmp w22, #1, #0, ls              // valid manual REC and HS off
     b.ne forget
+    // High byte zero: the user owns the shutter. Keep the vendor result
+    // (w0), marking it exact only while option, FPS and preference match.
+    cmp w3, w20
+    b.eq exact
     ldr w22, [x21, #0x18c]
     // 0x1417814 resets the live shutter to REC 1 during mode rebuild.
-    // Manual writes explicitly clear the association before stock readback.
     cmp w22, #1
     b.ne compare_live
     lsr w22, w20, #24
@@ -139,7 +140,8 @@ compare_live:
     cmp w21, w20
     b.ne forget
     mov w0, w22
-    mov w1, w22
+exact:
+    mov w1, w0
     b read_done
 forget:
     cbz w20, read_done
@@ -184,21 +186,22 @@ silent:
     mov w1, w0
     ldp x29, x30, [sp], #16
     ret
-clear_manual:
+handoff:
     ldr w0, [x3, #0xffc]
     cbz w0, . + (0x01422a84 - base - (. - start))
-    str wzr, [x3, #0xffc]
+    // Little-endian: keep option/FPS, replace preference and clear the
+    // automatic target together. A normal REC fits in the low byte of w1.
+    strh w1, [x3, #0xffe]
     b . + (0x01422a84 - base - (. - start))
 end_silent:
 
 .org 0x01422a58 - base
-    // Preserve firmware's temporary capture; release even on a deliberate
-    // dial return to the same value as the untouched profile.
+    // Temporary copies do not count as a manual command.
     adrp x3, #0x15f4000
     ldr w0, [x3, #0x88]
     cbnz w0, temporary_save
     adrp x3, #0x9d3000
-    b clear_manual
+    b handoff
 temporary_save:
     str w1, [x3, #0x8c]
 
