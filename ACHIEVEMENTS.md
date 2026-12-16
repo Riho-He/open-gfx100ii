@@ -1,8 +1,8 @@
 # open-gfx100ii — 核心成果展示：四合一视频与监看套装 / Verified Achievements Showcase
 
-> **从逆向验证到实机落地：在 FUJIFILM GFX100 II 上以纯内存（RAM-Only / Slot 2）零风险方式，单张 SD 卡一次性解锁四项旗舰级影视与监看能力（真 4:3 Open Gate 24P + 真 8K→4K 超采 30P + 180° 快门角自动跟随 + 30 帧高刷波形图）。**
+> **R3 四合一已在 GFX100 II v2.50 和 v2.51 上通过实机测试。** 一张 Slot 2 SD 卡即可使用 Open Gate 24P、8K 超采 4K、180° 快门跟随和 30 ms 白色波形图。
 >
-> *From clean-room AArch64 reverse engineering to real-camera-verified production tools: four flagship cinema & monitoring features running concurrently on the FUJIFILM GFX100 II from a single RAM-only Slot 2 SD card (`r3`) — zero NOR Flash writes, zero permanent modifications.*
+> All four R3 features passed camera tests on the GFX100 II running firmware v2.50 and v2.51.
 
 ---
 
@@ -117,7 +117,7 @@ GFX100 II 采用 `43.8 × 32.9 mm`（`11648 × 8736`，单像元 `3.76 µm`）�
 - **刷新率提升至 30 帧（原厂 6 倍）**：
   - 原厂固件对白色 Waveform 的配置间隔固定为 **`200 ms`**（约 **5 帧/秒**）。
   - 本模块仅在白色 Waveform 读取 16 位间隔后执行 `min(原厂间隔, 30 ms)` 限幅（原厂间隔更短时自动保留原值），在 30/60 Hz 监看输入下达到最高 **30 帧/秒（`30 fps`）**，24 Hz 输入下达到 **24 帧/秒**。
-  - 已在 **GFX100 II `v2.50`** 真机实测确认顺滑跟手；`v2.51` 已通过独立构建、逐字节审计与 Unicorn 离线全链路回放（待实机复核）。
+  - 30 ms 白色波形图已在 GFX100 II v2.50 和 v2.51 上通过实机测试。
 - **100% 保留原厂波形精度、布局与保护机制**：
   - **外观与计算零改动**：沿用原厂菜单、无新增开关或启动水印；4 种波形尺寸/位置布局及全部 **17 项原厂硬件计算参数** 与原厂逐字节一致，确保曝光标定零偏差。
   - **原厂安全机制完整保留**：完整保留忙标志防重入（busy guard）、资源申请失败后等待下一周期重试、32 位计时器跨零处理以及 OFF 旁路。
