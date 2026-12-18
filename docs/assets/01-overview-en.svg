@@ -1,110 +1,162 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 424" width="1200" height="424" role="img" aria-label="open-gfx100ii · R3 4-in-1 Video Quartet">
-  <title>open-gfx100ii · R3 4-in-1 Video Quartet</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 638" width="1200" height="638" role="img" aria-label="open-gfx100ii · 6-in-1 Video, Internal RAW &amp; Monitoring Suite (v0.3.0)">
+  <title>open-gfx100ii · 6-in-1 Video, Internal RAW &amp; Monitoring Suite (v0.3.0)</title>
   <defs>
     <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#0f141c"/>
       <stop offset="100%" stop-color="#0b0f15"/>
     </linearGradient>
-    <radialGradient id="glowAmber" cx="12%" cy="10%" r="48%">
+    <radialGradient id="glowAmber" cx="12%" cy="8%" r="45%">
       <stop offset="0%" stop-color="#f5a623" stop-opacity="0.10"/>
       <stop offset="100%" stop-color="#f5a623" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="glowCyan" cx="88%" cy="14%" r="45%">
-      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.09"/>
+    <radialGradient id="glowCyan" cx="88%" cy="12%" r="42%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.08"/>
       <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
     </radialGradient>
-    <clipPath id="cardClip1"><rect x="40" y="122" width="268" height="230" rx="12"/></clipPath>
-    <clipPath id="cardClip2"><rect x="324" y="122" width="268" height="230" rx="12"/></clipPath>
-    <clipPath id="cardClip3"><rect x="608" y="122" width="268" height="230" rx="12"/></clipPath>
-    <clipPath id="cardClip4"><rect x="892" y="122" width="268" height="230" rx="12"/></clipPath>
+    <radialGradient id="glowRose" cx="86%" cy="88%" r="40%">
+      <stop offset="0%" stop-color="#fb7185" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#fb7185" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="cardClip1"><rect x="40" y="122" width="362" height="216" rx="12"/></clipPath>
+    <clipPath id="cardClip2"><rect x="419" y="122" width="362" height="216" rx="12"/></clipPath>
+    <clipPath id="cardClip3"><rect x="798" y="122" width="362" height="216" rx="12"/></clipPath>
+    <clipPath id="cardClip4"><rect x="40" y="354" width="362" height="216" rx="12"/></clipPath>
+    <clipPath id="cardClip5"><rect x="419" y="354" width="362" height="216" rx="12"/></clipPath>
+    <clipPath id="cardClip6"><rect x="798" y="354" width="362" height="216" rx="12"/></clipPath>
   </defs>
   <style>
     .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", Helvetica, Arial, sans-serif; }
     .mono { font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace; }
   </style>
-  <rect x="0.5" y="0.5" width="1199" height="423" rx="16" fill="url(#bgGrad)" stroke="#293342" stroke-width="1"/>
-  <rect x="1" y="1" width="1198" height="422" rx="15" fill="url(#glowAmber)"/>
-  <rect x="1" y="1" width="1198" height="422" rx="15" fill="url(#glowCyan)"/>
+  <rect x="0.5" y="0.5" width="1199" height="637" rx="16" fill="url(#bgGrad)" stroke="#293342" stroke-width="1"/>
+  <rect x="1" y="1" width="1198" height="636" rx="15" fill="url(#glowAmber)"/>
+  <rect x="1" y="1" width="1198" height="636" rx="15" fill="url(#glowCyan)"/>
+  <rect x="1" y="1" width="1198" height="636" rx="15" fill="url(#glowRose)"/>
+
   <circle cx="46" cy="39" r="4" fill="#22c55e"/>
-  <text x="58" y="43" class="mono" font-size="12" font-weight="600" fill="#9aa7b8" letter-spacing="0.06em">FUJIFILM GFX100 II · v0.2.2</text>
-  <text x="40" y="76" class="sans" font-size="25" font-weight="700" fill="#f0f4f8">open-gfx100ii · R3 4-in-1 Video Quartet</text>
-  <text x="40" y="100" class="sans" font-size="13.5" fill="#9aa7b8">All four features passed camera tests on v2.50 and v2.51 · One Slot 2 SD card · RAM only</text>
+  <text x="58" y="43" class="mono" font-size="12" font-weight="600" fill="#9aa7b8" letter-spacing="0.06em">FUJIFILM GFX100 II · v0.3.0</text>
+  <text x="40" y="76" class="sans" font-size="25" font-weight="700" fill="#f0f4f8">open-gfx100ii · 6-in-1 Video, Internal RAW &amp; Monitoring Suite</text>
+  <text x="40" y="100" class="sans" font-size="13.5" fill="#9aa7b8">GFX100 II v2.50 &amp; v2.51 · 63 modular subsets · Single Slot 2 SD card · RAM only</text>
+
   <rect x="842" y="30" width="148" height="28" rx="14" fill="#22c55e" fill-opacity="0.12" stroke="#22c55e" stroke-opacity="0.45"/>
   <text x="916.0" y="48.5" text-anchor="middle" class="sans" font-size="12" font-weight="600" fill="#22c55e">Slot 2 RAM-Only</text>
   <rect x="1000" y="30" width="160" height="28" rx="14" fill="#1b222c" stroke="#293342"/>
   <text x="1080.0" y="48.5" text-anchor="middle" class="mono" font-size="11.5" font-weight="600" fill="#9aa7b8">0 Flash / 0 NVRAM</text>
+
   <g id="card-1">
-    <rect x="40" y="122" width="268" height="230" rx="12" fill="#151b23" stroke="#293342" stroke-width="1"/>
-    <rect x="40" y="122" width="268" height="4" fill="#f5a623" clip-path="url(#cardClip1)"/>
+    <rect x="40" y="122" width="362" height="216" rx="12" fill="#151b23" stroke="#293342" stroke-width="1"/>
+    <rect x="40" y="122" width="362" height="4" fill="#f5a623" clip-path="url(#cardClip1)"/>
     <text x="58" y="150" class="mono" font-size="11" font-weight="700" fill="#f5a623">01</text>
     <text x="80" y="150" class="sans" font-size="14.5" font-weight="700" fill="#f0f4f8">True 4:3 Open Gate</text>
-    <g transform="translate(266,135)" fill="none" stroke="#f5a623" stroke-width="1.8" stroke-linecap="round"><rect x="1" y="3" width="24" height="18" rx="2.5" stroke-opacity="0.9"/><path d="M6 8 L6 6 L8 6 M20 8 L20 6 L18 6 M6 16 L6 18 L8 18 M20 16 L20 18 L18 18" stroke-opacity="0.6"/></g>
-    <text x="58" y="194" class="mono" font-size="27" font-weight="700" fill="#f5a623">3840×2880</text>
-    <text x="58" y="214" class="mono" font-size="11.0" fill="#9aa7b8">23.98P / 24.00P · 0.000 ppm</text>
-    <line x1="58" y1="228" x2="290" y2="228" stroke="#2d3848" stroke-width="1"/>
-    <circle cx="62" cy="245" r="2.2" fill="#f5a623" fill-opacity="0.85"/>
-    <text x="72" y="249" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">GF 1.00× full medium format (97.8%)</text>
-    <circle cx="62" cy="266" r="2.2" fill="#f5a623" fill-opacity="0.85"/>
-    <text x="72" y="270" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">Full PDAF · zero S1/AF-ON jump</text>
-    <circle cx="62" cy="287" r="2.2" fill="#f5a623" fill-opacity="0.85"/>
-    <text x="72" y="291" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">ProRes rec · native playback</text>
-    <rect x="56" y="316" width="236" height="24" rx="6" fill="#1b222c" stroke="#293342"/>
-    <text x="174.0" y="332" text-anchor="middle" class="sans" font-size="11" font-weight="600" fill="#9aa7b8">35mm 4.8K · Camera tested</text>
+    <g transform="translate(358,135)" fill="none" stroke="#f5a623" stroke-width="1.8" stroke-linecap="round"><rect x="1" y="3" width="24" height="18" rx="2.5" stroke-opacity="0.9"/><path d="M6 8 L6 6 L8 6 M20 8 L20 6 L18 6 M6 16 L6 18 L8 18 M20 16 L20 18 L18 18" stroke-opacity="0.6"/></g>
+    <text x="58" y="192" class="mono" font-size="25" font-weight="700" fill="#f5a623">3840×2880</text>
+    <text x="58" y="212" class="mono" font-size="11" fill="#9aa7b8">23.98P / 24.00P · 0.000 ppm</text>
+    <line x1="58" y1="225" x2="384" y2="225" stroke="#2d3848" stroke-width="1"/>
+    <circle cx="62" cy="243" r="2.2" fill="#f5a623" fill-opacity="0.85"/>
+    <text x="72" y="247" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">GF 1.00× full medium format (97.8%)</text>
+    <circle cx="62" cy="264" r="2.2" fill="#f5a623" fill-opacity="0.85"/>
+    <text x="72" y="268" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">Full PDAF · zero S1/AF-ON crop jump</text>
+    <circle cx="62" cy="285" r="2.2" fill="#f5a623" fill-opacity="0.85"/>
+    <text x="72" y="289" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">ProRes rec · native on-camera playback</text>
+    <rect x="56" y="302" width="330" height="24" rx="6" fill="#1b222c" stroke="#293342"/>
+    <text x="221.0" y="318" text-anchor="middle" class="sans" font-size="11" font-weight="600" fill="#9aa7b8">35mm 4.8K slot · Camera tested</text>
   </g>
+
   <g id="card-2">
-    <rect x="324" y="122" width="268" height="230" rx="12" fill="#151b23" stroke="#293342" stroke-width="1"/>
-    <rect x="324" y="122" width="268" height="4" fill="#38bdf8" clip-path="url(#cardClip2)"/>
-    <text x="342" y="150" class="mono" font-size="11" font-weight="700" fill="#38bdf8">02</text>
-    <text x="364" y="150" class="sans" font-size="14.5" font-weight="700" fill="#f0f4f8">8K→4K Oversample</text>
-    <g transform="translate(550,135)" fill="none" stroke="#38bdf8" stroke-width="1.6"><rect x="1" y="4" width="11" height="8" rx="1.5" stroke-opacity="0.55"/><rect x="1" y="14" width="11" height="8" rx="1.5" stroke-opacity="0.55"/><path d="M14 13 L18 13 M16.5 10.5 L19 13 L16.5 15.5" stroke-linecap="round" stroke-linejoin="round"/><rect x="20" y="9" width="6" height="8" rx="1.2" fill="#38bdf8" fill-opacity="0.25"/></g>
-    <text x="342" y="194" class="mono" font-size="27" font-weight="700" fill="#38bdf8">8K <tspan class="sans">→</tspan> 4K</text>
-    <text x="342" y="214" class="mono" font-size="10.6" fill="#9aa7b8">7680×4320 1×1 <tspan class="sans">→</tspan> 3840×2160</text>
-    <line x1="342" y1="228" x2="574" y2="228" stroke="#2d3848" stroke-width="1"/>
-    <circle cx="346" cy="245" r="2.2" fill="#38bdf8" fill-opacity="0.85"/>
-    <text x="356" y="249" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">APS-H frame (1.25× 35mm eq.)</text>
-    <circle cx="346" cy="266" r="2.2" fill="#38bdf8" fill-opacity="0.85"/>
-    <text x="356" y="270" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">XP5 RZL2 exact 2.000× downscale</text>
-    <circle cx="346" cy="287" r="2.2" fill="#38bdf8" fill-opacity="0.85"/>
-    <text x="356" y="291" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">H.265 10-bit &amp; ProRes · 30P</text>
-    <rect x="340" y="316" width="236" height="24" rx="6" fill="#1b222c" stroke="#293342"/>
-    <text x="458.0" y="332" text-anchor="middle" class="sans" font-size="11" font-weight="600" fill="#9aa7b8">Premista 5.4K · Camera tested</text>
+    <rect x="419" y="122" width="362" height="216" rx="12" fill="#151b23" stroke="#293342" stroke-width="1"/>
+    <rect x="419" y="122" width="362" height="4" fill="#38bdf8" clip-path="url(#cardClip2)"/>
+    <text x="437" y="150" class="mono" font-size="11" font-weight="700" fill="#38bdf8">02</text>
+    <text x="459" y="150" class="sans" font-size="14.5" font-weight="700" fill="#f0f4f8">8K → 4K Oversample</text>
+    <g transform="translate(737,135)" fill="none" stroke="#38bdf8" stroke-width="1.6"><rect x="1" y="4" width="11" height="8" rx="1.5" stroke-opacity="0.55"/><rect x="1" y="14" width="11" height="8" rx="1.5" stroke-opacity="0.55"/><path d="M14 13 L18 13 M16.5 10.5 L19 13 L16.5 15.5" stroke-linecap="round" stroke-linejoin="round"/><rect x="20" y="9" width="6" height="8" rx="1.2" fill="#38bdf8" fill-opacity="0.25"/></g>
+    <text x="437" y="192" class="mono" font-size="25" font-weight="700" fill="#38bdf8">8K <tspan class="sans">→</tspan> 4K</text>
+    <text x="437" y="212" class="mono" font-size="11" fill="#9aa7b8">7680×4320 1×1 <tspan class="sans">→</tspan> 3840×2160</text>
+    <line x1="437" y1="225" x2="763" y2="225" stroke="#2d3848" stroke-width="1"/>
+    <circle cx="441" cy="243" r="2.2" fill="#38bdf8" fill-opacity="0.85"/>
+    <text x="451" y="247" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">APS-H frame (1.25× 35mm eq.)</text>
+    <circle cx="441" cy="264" r="2.2" fill="#38bdf8" fill-opacity="0.85"/>
+    <text x="451" y="268" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">XP5 RZL2 exact 2.000× downscale</text>
+    <circle cx="441" cy="285" r="2.2" fill="#38bdf8" fill-opacity="0.85"/>
+    <text x="451" y="289" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">H.265 4:2:2 10-bit &amp; ProRes · 30P</text>
+    <rect x="435" y="302" width="330" height="24" rx="6" fill="#1b222c" stroke="#293342"/>
+    <text x="600.0" y="318" text-anchor="middle" class="sans" font-size="11" font-weight="600" fill="#9aa7b8">Premista 5.4K slot · Camera tested</text>
   </g>
+
   <g id="card-3">
-    <rect x="608" y="122" width="268" height="230" rx="12" fill="#151b23" stroke="#293342" stroke-width="1"/>
-    <rect x="608" y="122" width="268" height="4" fill="#818cf8" clip-path="url(#cardClip3)"/>
-    <text x="626" y="150" class="mono" font-size="11" font-weight="700" fill="#818cf8">03</text>
-    <text x="648" y="150" class="sans" font-size="14.5" font-weight="700" fill="#f0f4f8">180° Shutter Follow</text>
-    <g transform="translate(834,135)" fill="none" stroke="#818cf8" stroke-width="1.8"><circle cx="13" cy="12" r="9.5" stroke-opacity="0.45"/><path d="M13 2.5 A9.5 9.5 0 0 1 13 21.5 Z" fill="#818cf8" fill-opacity="0.32" stroke="#818cf8"/><circle cx="13" cy="12" r="2" fill="#818cf8" stroke="none"/></g>
-    <text x="626" y="194" class="mono" font-size="27" font-weight="700" fill="#818cf8">180°</text>
-    <text x="626" y="214" class="mono" font-size="9.8" fill="#9aa7b8">1/48 · 1/50 · 1/60 · 1/100 · 1/120</text>
-    <line x1="626" y1="228" x2="858" y2="228" stroke="#2d3848" stroke-width="1"/>
-    <circle cx="630" cy="245" r="2.2" fill="#818cf8" fill-opacity="0.85"/>
-    <text x="640" y="249" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">Auto-tracks 180° on FPS switch</text>
-    <circle cx="630" cy="266" r="2.2" fill="#818cf8" fill-opacity="0.85"/>
-    <text x="640" y="270" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">Manual dial override preserved</text>
-    <circle cx="630" cy="287" r="2.2" fill="#818cf8" fill-opacity="0.85"/>
-    <text x="640" y="291" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">Reload-safe across menus (RAM)</text>
-    <rect x="624" y="316" width="236" height="24" rx="6" fill="#1b222c" stroke="#293342"/>
-    <text x="742.0" y="332" text-anchor="middle" class="sans" font-size="11" font-weight="600" fill="#9aa7b8">Movie S/M · Camera tested</text>
+    <rect x="798" y="122" width="362" height="216" rx="12" fill="#151b23" stroke="#293342" stroke-width="1"/>
+    <rect x="798" y="122" width="362" height="4" fill="#818cf8" clip-path="url(#cardClip3)"/>
+    <text x="816" y="150" class="mono" font-size="11" font-weight="700" fill="#818cf8">03</text>
+    <text x="838" y="150" class="sans" font-size="14.5" font-weight="700" fill="#f0f4f8">180° Shutter Follow</text>
+    <g transform="translate(1116,135)" fill="none" stroke="#818cf8" stroke-width="1.8"><circle cx="13" cy="12" r="9.5" stroke-opacity="0.45"/><path d="M13 2.5 A9.5 9.5 0 0 1 13 21.5 Z" fill="#818cf8" fill-opacity="0.32" stroke="#818cf8"/><circle cx="13" cy="12" r="2" fill="#818cf8" stroke="none"/></g>
+    <text x="816" y="192" class="mono" font-size="25" font-weight="700" fill="#818cf8">180°</text>
+    <text x="816" y="212" class="mono" font-size="10.8" fill="#9aa7b8">1/48 · 1/50 · 1/60 · 1/100 · 1/120</text>
+    <line x1="816" y1="225" x2="1142" y2="225" stroke="#2d3848" stroke-width="1"/>
+    <circle cx="820" cy="243" r="2.2" fill="#818cf8" fill-opacity="0.85"/>
+    <text x="830" y="247" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">Auto-tracks 180° on FPS switch</text>
+    <circle cx="820" cy="264" r="2.2" fill="#818cf8" fill-opacity="0.85"/>
+    <text x="830" y="268" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">Manual dial override preserved</text>
+    <circle cx="820" cy="285" r="2.2" fill="#818cf8" fill-opacity="0.85"/>
+    <text x="830" y="289" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">Reload-safe across menus (RAM)</text>
+    <rect x="814" y="302" width="330" height="24" rx="6" fill="#1b222c" stroke="#293342"/>
+    <text x="979.0" y="318" text-anchor="middle" class="sans" font-size="11" font-weight="600" fill="#9aa7b8">Movie S/M · Camera tested</text>
   </g>
+
   <g id="card-4">
-    <rect x="892" y="122" width="268" height="230" rx="12" fill="#151b23" stroke="#293342" stroke-width="1"/>
-    <rect x="892" y="122" width="268" height="4" fill="#22c55e" clip-path="url(#cardClip4)"/>
-    <text x="910" y="150" class="mono" font-size="11" font-weight="700" fill="#22c55e">04</text>
-    <text x="932" y="150" class="sans" font-size="14.5" font-weight="700" fill="#f0f4f8">30 fps Fast Waveform</text>
-    <g transform="translate(1118,135)" fill="none" stroke="#22c55e" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="3" width="24" height="18" rx="2.5" stroke-opacity="0.35"/><polyline points="4,16 7,13 10,15 13,8 16,12 19,7 22,14"/></g>
-    <text x="910" y="194" class="mono" font-size="27" font-weight="700" fill="#22c55e">30 fps</text>
-    <text x="910" y="214" class="mono" font-size="10.8" fill="#9aa7b8">200 ms <tspan class="sans">→</tspan> 30 ms · 6× stock rate</text>
-    <line x1="910" y1="228" x2="1142" y2="228" stroke="#2d3848" stroke-width="1"/>
-    <circle cx="914" cy="245" r="2.2" fill="#22c55e" fill-opacity="0.85"/>
-    <text x="924" y="249" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">Native white Waveform menu</text>
-    <circle cx="914" cy="266" r="2.2" fill="#22c55e" fill-opacity="0.85"/>
-    <text x="924" y="270" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">All 4 layouts &amp; 17 params stock</text>
-    <circle cx="914" cy="287" r="2.2" fill="#22c55e" fill-opacity="0.85"/>
-    <text x="924" y="291" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">32B boot fingerprint guarded</text>
-    <rect x="908" y="316" width="236" height="24" rx="6" fill="#1b222c" stroke="#293342"/>
-    <text x="1026.0" y="332" text-anchor="middle" class="sans" font-size="11" font-weight="600" fill="#9aa7b8">White waveform · Camera tested</text>
+    <rect x="40" y="354" width="362" height="216" rx="12" fill="#151b23" stroke="#293342" stroke-width="1"/>
+    <rect x="40" y="354" width="362" height="4" fill="#22c55e" clip-path="url(#cardClip4)"/>
+    <text x="58" y="382" class="mono" font-size="11" font-weight="700" fill="#22c55e">04</text>
+    <text x="80" y="382" class="sans" font-size="14.5" font-weight="700" fill="#f0f4f8">30 fps Fast Waveform</text>
+    <g transform="translate(358,367)" fill="none" stroke="#22c55e" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="3" width="24" height="18" rx="2.5" stroke-opacity="0.35"/><polyline points="4,16 7,13 10,15 13,8 16,12 19,7 22,14"/></g>
+    <text x="58" y="424" class="mono" font-size="25" font-weight="700" fill="#22c55e">30 fps</text>
+    <text x="58" y="444" class="mono" font-size="11" fill="#9aa7b8">200 ms <tspan class="sans">→</tspan> 30 ms · 6× stock rate</text>
+    <line x1="58" y1="457" x2="384" y2="457" stroke="#2d3848" stroke-width="1"/>
+    <circle cx="62" cy="475" r="2.2" fill="#22c55e" fill-opacity="0.85"/>
+    <text x="72" y="479" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">Native white Waveform menu</text>
+    <circle cx="62" cy="496" r="2.2" fill="#22c55e" fill-opacity="0.85"/>
+    <text x="72" y="500" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">All 4 layouts &amp; 17 params stock</text>
+    <circle cx="62" cy="517" r="2.2" fill="#22c55e" fill-opacity="0.85"/>
+    <text x="72" y="521" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">32B boot fingerprint guarded</text>
+    <rect x="56" y="534" width="330" height="24" rx="6" fill="#1b222c" stroke="#293342"/>
+    <text x="221.0" y="550" text-anchor="middle" class="sans" font-size="11" font-weight="600" fill="#9aa7b8">White waveform · Camera tested</text>
   </g>
-  <rect x="40" y="370" width="1120" height="34" rx="8" fill="#151b23" stroke="#293342"/>
-  <text x="600.0" y="391" text-anchor="middle" class="sans" font-size="12" fill="#9aa7b8">908 patch words · 552 B Sec4 cave free   ·   0 FP / SIMD instructions   ·   Capstone + byte-exact CRC32 audit   ·   Stock 8K / 4K HQ / Stills 100% untouched</text>
+
+  <g id="card-5">
+    <rect x="419" y="354" width="362" height="216" rx="12" fill="#151b23" stroke="#293342" stroke-width="1"/>
+    <rect x="419" y="354" width="362" height="4" fill="#2dd4bf" clip-path="url(#cardClip5)"/>
+    <text x="437" y="382" class="mono" font-size="11" font-weight="700" fill="#2dd4bf">05</text>
+    <text x="459" y="382" class="sans" font-size="14.5" font-weight="700" fill="#f0f4f8">Open Gate HDMI 4:3</text>
+    <g transform="translate(737,367)" fill="none" stroke="#2dd4bf" stroke-width="1.6" stroke-linecap="round"><rect x="1" y="3" width="24" height="16" rx="2.2" stroke-opacity="0.5"/><rect x="6" y="5.5" width="14" height="11" rx="1" fill="#2dd4bf" fill-opacity="0.22" stroke-opacity="0.95"/><line x1="9" y1="22" x2="17" y2="22" stroke-opacity="0.7"/></g>
+    <text x="437" y="424" class="mono" font-size="25" font-weight="700" fill="#2dd4bf">4:3 Center</text>
+    <text x="437" y="444" class="mono" font-size="10.8" fill="#9aa7b8">FHD 1440×1080 · UHD 2880×2160</text>
+    <line x1="437" y1="457" x2="763" y2="457" stroke="#2d3848" stroke-width="1"/>
+    <circle cx="441" cy="475" r="2.2" fill="#2dd4bf" fill-opacity="0.85"/>
+    <text x="451" y="479" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">True 4:3 pillarboxed in 16:9 signal</text>
+    <circle cx="441" cy="496" r="2.2" fill="#2dd4bf" fill-opacity="0.85"/>
+    <text x="451" y="500" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">Leaves internal rec &amp; LCD/EVF stock</text>
+    <circle cx="441" cy="517" r="2.2" fill="#2dd4bf" fill-opacity="0.85"/>
+    <text x="451" y="521" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">Auto-bypassed on 16:9 / HDMI RAW</text>
+    <rect x="435" y="534" width="330" height="24" rx="6" fill="#1b222c" stroke="#293342"/>
+    <text x="600.0" y="550" text-anchor="middle" class="sans" font-size="11" font-weight="600" fill="#9aa7b8">External HDMI · Zero slot used</text>
+  </g>
+
+  <g id="card-6">
+    <rect x="798" y="354" width="362" height="216" rx="12" fill="#151b23" stroke="#293342" stroke-width="1"/>
+    <rect x="798" y="354" width="362" height="4" fill="#fb7185" clip-path="url(#cardClip6)"/>
+    <text x="816" y="382" class="mono" font-size="11" font-weight="700" fill="#fb7185">06</text>
+    <text x="838" y="382" class="sans" font-size="14.5" font-weight="700" fill="#f0f4f8">12-bit Internal RAW</text>
+    <g transform="translate(1116,367)" fill="none" stroke="#fb7185" stroke-width="1.7" stroke-linecap="round"><rect x="1" y="3" width="24" height="18" rx="2.5" stroke-opacity="0.6"/><circle cx="13" cy="12" r="4.5" fill="#fb7185" stroke="none"/></g>
+    <text x="816" y="424" class="mono" font-size="25" font-weight="700" fill="#fb7185">12-bit RAW</text>
+    <text x="816" y="444" class="mono" font-size="10.5" fill="#9aa7b8">Open Gate 423 MB/s · 4K 321–402 MB/s</text>
+    <line x1="816" y1="457" x2="1142" y2="457" stroke="#2d3848" stroke-width="1"/>
+    <circle cx="820" cy="475" r="2.2" fill="#fb7185" fill-opacity="0.85"/>
+    <text x="830" y="479" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">Direct to Slot 1 CFe + concurrent .MOV</text>
+    <circle cx="820" cy="496" r="2.2" fill="#fb7185" fill-opacity="0.85"/>
+    <text x="830" y="500" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">Anti-overwrite G5xxxx + per-frame meta</text>
+    <circle cx="820" cy="517" r="2.2" fill="#fb7185" fill-opacity="0.85"/>
+    <text x="830" y="521" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">fraw-tool SOF3 lossless CinemaDNG + GUI</text>
+    <rect x="814" y="534" width="330" height="24" rx="6" fill="#fb7185" fill-opacity="0.10" stroke="#fb7185" stroke-opacity="0.38"/>
+    <text x="979.0" y="550" text-anchor="middle" class="sans" font-size="11" font-weight="600" fill="#fda4af">RAW-A v1.0 · Omit for ProRes-only</text>
+  </g>
+
+  <rect x="40" y="586" width="1120" height="36" rx="8" fill="#151b23" stroke="#293342"/>
+  <text x="600.0" y="608" text-anchor="middle" class="sans" font-size="11.5" fill="#9aa7b8">63 modular subsets × 2 versions (126/126 Unicorn verified)   ·   Desktop Customizer (--ui) &amp; RAW GUI (--raw-ui)   ·   Stock 8K / 4K HQ / Stills untouched</text>
 </svg>
