@@ -67,7 +67,10 @@ REQUIRED_FILES = (
     "LICENSE",
     ".gitignore",
     "README.md",
+    "README.en.md",
     "ACHIEVEMENTS.md",
+    "CHANGELOG.md",
+    "DEPLOY_PROMPT.md",
     "build.py",
     "requirements.txt",
     "recipes/gfx100ii_v250_slot2.json",
@@ -81,7 +84,21 @@ REQUIRED_FILES = (
     "src/fast_waveform/__init__.py",
     "src/fast_waveform/wave.S",
     "src/fast_waveform/builder.py",
+    "src/hdmi_monitor/__init__.py",
+    "src/hdmi_monitor/monitor.S",
+    "src/hdmi_monitor/builder.py",
+    "src/raw_a/__init__.py",
+    "src/raw_a/compiler.py",
+    "src/raw_a/lzss.py",
+    "src/raw_a/builder.py",
+    "src/customizer/__init__.py",
+    "src/customizer/engine.py",
+    "src/customizer/server.py",
+    "src/customizer/ui.html",
     "src/bundle_r3.py",
+    "tools/fraw-tool/Cargo.toml",
+    "tools/fraw-tool/src/main.rs",
+    "tools/fraw-tool/src/ljpeg_sof3.rs",
 )
 
 
@@ -122,7 +139,7 @@ def audit_repository(root: Path = ROOT) -> List[str]:
         if any(part in SKIP_DIRS for part in rel_parts):
             continue
         if path.is_dir():
-            if path.name in ("build", "firmware") or path.name.startswith("sd-card-"):
+            if path.name in ("build", "firmware", "target") or path.name.startswith("sd-card-"):
                 findings.append(f"FORBIDDEN local/build directory present in release tree: {path.relative_to(root)}")
             continue
 
@@ -139,7 +156,7 @@ def audit_repository(root: Path = ROOT) -> List[str]:
             findings.append(f"FORBIDDEN binary/vendor/artifact file in release tree: {rel_str}")
 
         # Text hygiene scans on source/docs/config files
-        if path.suffix.lower() in (".py", ".s", ".md", ".json", ".txt", ".yml", ".yaml", "") and path.name != "LICENSE":
+        if path.suffix.lower() in (".py", ".s", ".rs", ".toml", ".html", ".md", ".json", ".txt", ".yml", ".yaml", "") and path.name != "LICENSE":
             try:
                 text = path.read_text(encoding="utf-8")
             except UnicodeDecodeError:

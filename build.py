@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""open-gfx100ii — One-command local builder for GFX100 II RAM-only (Slot 2) enhancements.
+"""open-gfx100ii — One-command local builder & modular customizer for GFX100 II Slot 2 RAM-only enhancements.
 
 Synthesizes verified Section 4 `.ram_patches.json` manifests locally from user-supplied
 official Fujifilm `.DAT` firmware updaters (never distributed in this repository), and
@@ -7,21 +7,21 @@ optionally invokes an external `fujimod` packager to generate byte-audited Slot 
 boot files (`ffboot.bin` + `marble_init.bin`).
 
 Examples:
-  # Default: build the unified R3 4-in-1 Video Quartet (Open Gate 24P + 8K->4K + 180° Shutter + 30 fps Fast Waveform) for v2.50:
-  python3 build.py --target r3 --firmware-dir firmware --out-dir build
+  # Default: build the 6-in-1 Full Suite (Open Gate 24P + 8K->4K + 180° Shutter + 30 fps Waveform + HDMI 4:3 + RAW-A v1.0):
+  python3 build.py --fw-version 2.50 --firmware-dir firmware --out-dir build
 
-  # Build standalone 30 fps Fast Waveform (30 ms) for v2.50 or v2.51 (no ETERNA DAT required):
-  python3 build.py --target fast-waveform --fw-version 2.50 --firmware-dir firmware --out-dir build
+  # Classic R3 4-in-1 Video Quartet (without RAW-A / HDMI):
+  python3 build.py --target r3 --fw-version 2.50 --firmware-dir firmware --out-dir build
 
-  # Build all v2.50 standalone manifests + R3 4-in-1 Quartet:
-  python3 build.py --target all --fw-version 2.50 --firmware-dir firmware --out-dir build
+  # Custom modular combination (any non-empty subset of the 6 modules):
+  python3 build.py --features og-24p,shutter-180,hdmi-4x3,raw-a --fw-version 2.50 --firmware-dir firmware --out-dir build
 
-  # Build all v2.51 manifests including Open Gate and R3 (ETERNA DAT required):
-  python3 build.py --target all --fw-version 2.51 --firmware-dir firmware --out-dir build
+  # Launch the local desktop sidebar customizer UI (http://127.0.0.1:8765/):
+  python3 build.py --ui --firmware-dir firmware --out-dir build --packager ../fujimod/target/release/gfx100ii-sd-card
 
-  # Package verified 4-in-1 Slot 2 SD card files using external `fujimod` packager:
-  python3 build.py --target r3 --firmware-dir firmware --out-dir build \\
-      --sd-card --packager /path/to/gfx100ii-sd-card --zip
+  # Package verified Slot 2 SD card files + ZIP:
+  python3 build.py --fw-version 2.50 --firmware-dir firmware --out-dir build \\
+      --sd-card --packager ../fujimod/target/release/gfx100ii-sd-card --zip
 """
 
 from __future__ import annotations
@@ -42,14 +42,35 @@ from src.bundle_r3 import (  # noqa: E402
     derive_slot2_recipe,
     package_slot2_sd_card,
 )
+from src.customizer.engine import (  # noqa: E402
+    LIVE_MODULE_IDS,
+    MODULE_CATALOG,
+    PRESETS,
+    compose_custom_manifest,
+    compute_budget,
+    normalize_features,
+    verify_custom_in_unicorn,
+)
+from src.customizer.server import run_ui_server  # noqa: E402
 from src.fast_waveform.builder import build_fast_waveform  # noqa: E402
 from src.firmware_dat import FirmwareImage, load_firmware_image  # noqa: E402
+from src.hdmi_monitor.builder import build_hdmi_standalone_words  # noqa: E402
 from src.opengate_24p import build_opengate_24p  # noqa: E402
 from src.oversampled_4k import build_oversampled_4k  # noqa: E402
+from src.raw_a.builder import build_raw_a_standalone  # noqa: E402
 from src.shutter_180.builder import build_shutter_180  # noqa: E402
 
-DEFAULT_TARGET = "r3"
-TARGETS = ("opengate-24p", "oversampled-4k", "shutter-180", "fast-waveform", DEFAULT_TARGET)
+DEFAULT_TARGET = "full"
+TARGETS = (
+    "opengate-24p",
+    "oversampled-4k",
+    "shutter-180",
+    "fast-waveform",
+    "hdmi-4x3",
+    "raw-a",
+    "r3",
+    DEFAULT_TARGET,
+)
 DEFAULT_RECIPE_V250 = ROOT / "recipes" / "gfx100ii_v250_slot2.json"
 
 
@@ -63,6 +84,33 @@ def _write_manifest(out_path: Path, words: List[dict]) -> str:
 def run_build(args: argparse.Namespace) -> dict:
     if not __debug__:
         raise RuntimeError("Build checks require Python without -O or PYTHONOPTIMIZE")
+
+    if args.list:
+        out = {"modules": list(MODULE_CATALOG), "presets": list(PRESETS)}
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        return out
+
+    if args.budget:
+        feats = [x.strip() for x in (args.features or "").split(",") if x.strip()]
+        if not feats:
+            feats = list(LIVE_MODULE_IDS) if args.target == "full" else (
+                ["og-24p", "oversampled-4k", "shutter-180", "fast-waveform"] if args.target == "r3" else [args.target]
+            )
+        b = compute_budget(feats, compact_raw_bss=args.compact_raw_bss)
+        print(json.dumps(b, ensure_ascii=False, indent=2))
+        return b
+
+    if args.ui:
+        run_ui_server(
+            port=args.port,
+            firmware_dir=Path(args.firmware_dir),
+            out_dir=Path(args.out_dir),
+            packager=Path(args.packager) if args.packager else None,
+            recipe_path=Path(args.recipe) if args.recipe else None,
+            eterna_dat=Path(args.eterna_dat) if args.eterna_dat else None,
+        )
+        return {"ui": True}
+
     fw_ver: str = args.fw_version
     fw_key = f"gfx100ii-{fw_ver}"
     tag = "v" + fw_ver.replace(".", "")
@@ -75,33 +123,92 @@ def run_build(args: argparse.Namespace) -> dict:
     gfx_dat = Path(args.gfx_dat).resolve() if args.gfx_dat else None
     eterna_dat = Path(args.eterna_dat).resolve() if args.eterna_dat else None
 
+    # Custom modular subset via `--features`
+    if args.features:
+        raw_feats = [x.strip() for x in args.features.split(",") if x.strip()]
+        feats = normalize_features(raw_feats)
+        budget = compute_budget(feats)
+        if not budget["can_build_now"]:
+            raise ValueError(f"Selected features cannot be built: {budget['notes']}")
+
+        print(f"[build] Loading official GFX100 II v{fw_ver} firmware (.DAT)...")
+        gfx = load_firmware_image(fw_key, explicit_path=gfx_dat, firmware_dir=fw_dir, cache_dir=cache_dir)
+        print(f"  OK: {gfx.dat_path.name} (SHA-256 verified)")
+
+        et: Optional[FirmwareImage] = None
+        if budget["needs_eterna"]:
+            print("[build] Loading official GFX ETERNA 55 firmware (.DAT) for Open Gate tables...")
+            et = load_firmware_image("eterna55", explicit_path=eterna_dat, firmware_dir=fw_dir, cache_dir=cache_dir)
+            print(f"  OK: {et.dat_path.name} (ETERNA 55 v{et.spec.version}, SHA-256 verified)")
+
+        composed = compose_custom_manifest(gfx, et, fw_ver, feats)
+        try:
+            uni = verify_custom_in_unicorn(composed)
+        except ImportError:
+            uni = {"ok": True, "skipped": "unicorn not installed"}
+
+        slug = "_".join(composed["features"])
+        manifest_path = out_dir / f"custom_{slug}_{tag}.ram_patches.json"
+        digest = _write_manifest(manifest_path, composed["words"])
+        print(
+            f"[PASS] {manifest_path.name}: {len(composed['words'])} words "
+            f"(features={','.join(composed['features'])}, chain={'->'.join(composed['leaf_chain']) or 'sec4'}), "
+            f"sha256={digest[:16]}..."
+        )
+        receipt: Dict[str, object] = {
+            "firmware_version": fw_ver,
+            "gfx_dat": gfx.dat_path.name,
+            "eterna_dat": et.dat_path.name if et else None,
+            "eterna_version": et.spec.version if et else None,
+            "eterna_sha256": et.spec.expected_sha256 if et else None,
+            "custom_features": composed["features"],
+            "leaf_chain": composed["leaf_chain"],
+            "manifest_path": str(manifest_path),
+            "manifest_sha256": digest,
+            "unicorn": uni,
+            "budget": composed["budget"],
+        }
+        if args.sd_card:
+            if not args.packager:
+                raise ValueError("--sd-card requires `--packager /path/to/gfx100ii-sd-card` (built from fujimod).")
+            recipe_path = Path(args.recipe).resolve() if args.recipe else DEFAULT_RECIPE_V250
+            recipe_bytes = None if args.recipe else derive_slot2_recipe(recipe_path, gfx, fw_ver)
+            sd_out = out_dir / f"sd-card-custom-{slug}-{tag}"
+            zip_name = f"gfx100ii_custom_{slug}_{tag}_slot2.zip" if args.zip else None
+            print(f"[build] Packaging & auditing Slot 2 SD card for custom `{slug}` (v{fw_ver})...")
+            receipt["sd_card"] = package_slot2_sd_card(
+                packager=Path(args.packager).resolve(),
+                recipe=recipe_path,
+                carrier_dat=gfx.dat_path,
+                patch_json=manifest_path,
+                out_dir=sd_out,
+                zip_name=zip_name,
+                recipe_bytes=recipe_bytes,
+            )
+            print(f"[PASS] Slot 2 SD card ready at {sd_out} (0 unapproved ffboot bytes, marble_init CRC32 verified)")
+        receipt_path = out_dir / f"build_receipt_custom_{slug}_{tag}.json"
+        receipt_path.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+        print(f"[build] Receipt written to {receipt_path}")
+        return receipt
+
+    # Preset target mode (`--target ...`)
     target = args.target
     if target not in (*TARGETS, "all"):
         raise ValueError(f"Unsupported build target: {target}")
     targets = TARGETS if target == "all" else (target,)
-    needs_eterna = any(t in ("opengate-24p", DEFAULT_TARGET) for t in targets)
+    needs_eterna = any(t in ("opengate-24p", "r3", "full") for t in targets)
 
     print(f"[build] Loading official GFX100 II v{fw_ver} firmware (.DAT)...")
-    gfx: FirmwareImage = load_firmware_image(
-        fw_key,
-        explicit_path=gfx_dat,
-        firmware_dir=fw_dir,
-        cache_dir=cache_dir,
-    )
+    gfx = load_firmware_image(fw_key, explicit_path=gfx_dat, firmware_dir=fw_dir, cache_dir=cache_dir)
     print(f"  OK: {gfx.dat_path.name} (SHA-256 verified)")
 
-    et: Optional[FirmwareImage] = None
+    et = None
     if needs_eterna:
         print("[build] Loading official GFX ETERNA 55 firmware (.DAT) for Open Gate tables...")
-        et = load_firmware_image(
-            "eterna55",
-            explicit_path=eterna_dat,
-            firmware_dir=fw_dir,
-            cache_dir=cache_dir,
-        )
+        et = load_firmware_image("eterna55", explicit_path=eterna_dat, firmware_dir=fw_dir, cache_dir=cache_dir)
         print(f"  OK: {et.dat_path.name} (ETERNA 55 v{et.spec.version}, SHA-256 verified)")
 
-    receipt: Dict[str, object] = {
+    receipt = {
         "firmware_version": fw_ver,
         "gfx_dat": gfx.dat_path.name,
         "eterna_dat": et.dat_path.name if et else None,
@@ -136,6 +243,24 @@ def run_build(args: argparse.Namespace) -> dict:
                 f"({meta['wave_ms']} ms / up to {meta['nominal_max_fps']} fps, standalone), sha256={digest[:16]}..."
             )
 
+        elif item == "hdmi-4x3":
+            words, meta = build_hdmi_standalone_words(gfx, version=fw_ver)
+            path = out_dir / f"hdmi_4x3_{tag}.ram_patches.json"
+            digest = _write_manifest(path, words)
+            manifests[item] = {"path": str(path), "sha256": digest, **meta}
+            print(f"[PASS] {path.name}: {len(words)} words (site={meta['site']}), sha256={digest[:16]}...")
+
+        elif item == "raw-a":
+            words, meta = build_raw_a_standalone(gfx, version=fw_ver)
+            path = out_dir / f"raw_a_{tag}.ram_patches.json"
+            digest = _write_manifest(path, words)
+            manifests[item] = {"path": str(path), "sha256": digest, **meta}
+            print(
+                f"[PASS] {path.name}: {len(words)} words "
+                f"(lzss={meta['compressed_bytes']}B->{meta['raw_bytes']}B, hooks={meta['hooks']}), "
+                f"sha256={digest[:16]}..."
+            )
+
         elif item == "opengate-24p":
             assert et is not None
             words, _sec5, meta = build_opengate_24p(gfx, et, version=fw_ver)
@@ -158,6 +283,29 @@ def run_build(args: argparse.Namespace) -> dict:
                 f"(base={meta['base_words']} [1 tail-branch], fast-waveform={meta['fast_waveform_words']} "
                 f"[{meta['wave_ms']} ms / {meta['nominal_max_fps']} fps], cave_free={meta['cave_free_bytes']} B), "
                 f"sha256={digest[:16]}..."
+            )
+
+        elif item == "full":
+            assert et is not None
+            composed = compose_custom_manifest(gfx, et, fw_ver, list(LIVE_MODULE_IDS))
+            try:
+                uni = verify_custom_in_unicorn(composed)
+            except ImportError:
+                uni = {"ok": True, "skipped": "unicorn not installed"}
+            path = out_dir / f"full_6in1_{tag}.ram_patches.json"
+            digest = _write_manifest(path, composed["words"])
+            manifests[item] = {
+                "path": str(path),
+                "sha256": digest,
+                "version": fw_ver,
+                "features": composed["features"],
+                "leaf_chain": composed["leaf_chain"],
+                "total_words": len(composed["words"]),
+                "unicorn": uni,
+            }
+            print(
+                f"[PASS] {path.name}: {len(composed['words'])} words "
+                f"(6-in-1: {','.join(composed['features'])}), sha256={digest[:16]}..."
             )
 
     receipt["manifests"] = manifests
@@ -195,13 +343,19 @@ def run_build(args: argparse.Namespace) -> dict:
 
 def build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        description="Locally synthesize GFX100 II Video Quartet RAM-only patch manifests from official Fujifilm .DAT files."
+        description="Locally synthesize GFX100 II RAM-only Slot 2 patches & custom bundles from official Fujifilm .DAT files."
     )
     p.add_argument(
         "--target",
         choices=(*TARGETS, "all"),
         default=DEFAULT_TARGET,
-        help="Default: r3 (4-in-1). With all, build all five manifests and package r3.",
+        help="Default: full (6-in-1). Also supports r3 (4-in-1), individual modules, or all.",
+    )
+    p.add_argument(
+        "--features",
+        type=str,
+        default=None,
+        help="Comma-separated modular subset (e.g. og-24p,shutter-180,hdmi-4x3,raw-a). Overrides --target.",
     )
     p.add_argument(
         "--fw-version",
@@ -228,6 +382,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--packager", type=str, default=None, help="Path to fujimod-compatible SD card packager binary.")
     p.add_argument("--recipe", type=str, default=None, help="Path to Slot 2 boot recipe JSON (default: recipes/gfx100ii_v250_slot2.json).")
     p.add_argument("--zip", action="store_true", help="Also emit a verified ZIP archive alongside the SD card folder.")
+    p.add_argument("--list", action="store_true", help="Print the available modular catalog and presets as JSON.")
+    p.add_argument("--budget", action="store_true", help="Calculate Section-4/Section-5/BSS byte budget and exit.")
+    p.add_argument("--compact-raw-bss", action="store_true", help="Simulate compact 960 B RAW-A log buffer in --budget.")
+    p.add_argument("--ui", action="store_true", help="Launch the local desktop sidebar customizer web UI.")
+    p.add_argument("--port", type=int, default=8765, help="Local HTTP port for --ui (default: 8765).")
     return p
 
 

@@ -6,6 +6,7 @@ firmware/
 # Local build outputs, unpacked firmware caches, and generated patch manifests
 build/
 dist/
+target/
 sd-card-*/
 *.ram_patches.json
 *.bin

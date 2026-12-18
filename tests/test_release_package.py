@@ -147,17 +147,35 @@ class TestReleaseAudit(unittest.TestCase):
 
 
 class TestTargets(unittest.TestCase):
-    def test_only_quartet_and_individual_modules(self):
+    def test_v030_targets_and_modular_flags(self):
         import build as cli
         from contextlib import redirect_stderr
         from io import StringIO
+        from src.customizer.engine import LIVE_MODULE_IDS, compute_budget
+        from src.raw_a.lzss import lzss_2bit_compress, lzss_2bit_verify_inplace
 
         parser = cli.build_arg_parser()
-        self.assertEqual(parser.parse_args([]).target, "r3")
-        self.assertEqual(parser.parse_args(["--fw-version", "2.51"]).target, "r3")
-        self.assertEqual(set(cli.TARGETS), {"r3", "opengate-24p", "oversampled-4k", "shutter-180", "fast-waveform"})
+        self.assertEqual(parser.parse_args([]).target, "full")
+        self.assertEqual(parser.parse_args(["--fw-version", "2.51"]).target, "full")
+        self.assertEqual(
+            set(cli.TARGETS),
+            {"full", "r3", "opengate-24p", "oversampled-4k", "shutter-180", "fast-waveform", "hdmi-4x3", "raw-a"},
+        )
         with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
             parser.parse_args(["--target", "r2"])
+
+        # Verify 6-in-1 budget fits and reserved slots are blocked from direct build
+        b_full = compute_budget(LIVE_MODULE_IDS)
+        self.assertTrue(b_full["can_build_now"])
+        self.assertTrue(b_full["fits_ffboot"])
+        b_res = compute_budget(["shutter-180", "af-v7-serial"])
+        self.assertFalse(b_res["can_build_now"])
+
+        # Verify 2-bit LZSS roundtrip + in-place margin
+        sample = (b"GFX100II-RAW-A-v1.0-OPEN-GATE-4K-" * 20) + bytes(range(256))
+        comp = lzss_2bit_compress(sample)
+        ip = lzss_2bit_verify_inplace(comp, sample, cave_cap=len(sample) + 64)
+        self.assertTrue(ip["ok"])
 
 
 class TestOptionalEndToEndBuild(unittest.TestCase):
@@ -178,12 +196,15 @@ class TestOptionalEndToEndBuild(unittest.TestCase):
             )
             self.assertEqual(
                 set(receipt_250["manifests"].keys()),
-                {"opengate-24p", "oversampled-4k", "shutter-180", "fast-waveform", "r3"},
+                {"opengate-24p", "oversampled-4k", "shutter-180", "fast-waveform", "hdmi-4x3", "raw-a", "r3", "full"},
             )
             self.assertEqual(receipt_250["manifests"]["r3"]["total_words"], 908)
             self.assertEqual(receipt_250["manifests"]["r3"]["wave_ms"], 30)
             self.assertEqual(receipt_250["manifests"]["fast-waveform"]["words"], 45)
             self.assertEqual(receipt_250["manifests"]["fast-waveform"]["wave_ms"], 30)
+            self.assertEqual(receipt_250["manifests"]["full"]["features"], [
+                "og-24p", "oversampled-4k", "shutter-180", "fast-waveform", "hdmi-4x3", "raw-a",
+            ])
             self.assertEqual(
                 receipt_250["manifests"]["fast-waveform"]["sha256"],
                 "6911932bd6242a64bb56cfe91c78cf92d095a7dbda6e907861e525e83f6c975b",
@@ -193,6 +214,24 @@ class TestOptionalEndToEndBuild(unittest.TestCase):
                 "a3f9525cbe9442ef1ebd96dc5f6ba2996addadcd8a9e1aa74ee12aec759e9dfa",
                 "62d2736d60c9040c725cfbd357ecc423ee6b39bee627806a747a2bfebda729e7",
             ))
+
+            # Also verify `--features` modular customizer without ETERNA (4K RAW + 180° Shutter)
+            custom_rec = cli.run_build(
+                cli.build_arg_parser().parse_args(
+                    [
+                        "--features",
+                        "shutter-180,raw-a",
+                        "--fw-version",
+                        "2.50",
+                        "--firmware-dir",
+                        str(fw_dir),
+                        "--out-dir",
+                        str(out_dir / "custom_4k_raw"),
+                    ]
+                )
+            )
+            self.assertEqual(custom_rec["custom_features"], ["shutter-180", "raw-a"])
+            self.assertIsNone(custom_rec["eterna_dat"])
 
             if (fw_dir / "GFX100II_v2.51_GXUP0006.DAT").is_file():
                 receipt_251 = cli.run_build(

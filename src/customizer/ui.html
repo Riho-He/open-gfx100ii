@@ -1,0 +1,699 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>open-gfx100ii · 模块化定制打包器</title>
+<style>
+:root {
+  --bg-chassis: #131416;
+  --bg-sidebar: #17191C;
+  --bg-panel: #1B1D21;
+  --bg-inset: #101114;
+  --bg-hover: #22252A;
+  --border: #2A2D33;
+  --border-strong: #3A3E47;
+  --ink: #EDEBE6;
+  --ink-mid: #B4B6BC;
+  --ink-dim: #7C7F86;
+  --amber: #D89B3C;
+  --amber-dim: rgba(216, 155, 60, 0.14);
+  --jade: #3DA672;
+  --jade-dim: rgba(61, 166, 114, 0.14);
+  --coral: #D95B4A;
+  --coral-dim: rgba(217, 91, 74, 0.14);
+  --mono: "SF Mono", ui-monospace, Menlo, Monaco, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; height: 100%; min-width: 1140px;
+  background: var(--bg-chassis); color: var(--ink);
+  font-family: var(--sans); font-size: 14px; line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+.app { display: flex; height: 100vh; overflow: hidden; }
+.sidebar {
+  width: 264px; flex: 0 0 264px;
+  background: var(--bg-sidebar); border-right: 1px solid var(--border);
+  display: flex; flex-direction: column; padding: 20px 16px 16px; gap: 18px;
+  overflow-y: auto;
+}
+.brand { padding: 2px 6px 14px; border-bottom: 1px solid var(--border); }
+.brand-title { font-size: 16px; font-weight: 650; letter-spacing: -0.01em; color: var(--ink); }
+.brand-sub { margin-top: 3px; font-size: 12px; color: var(--ink-dim); }
+.side-group { display: flex; flex-direction: column; gap: 6px; }
+.side-heading { font-size: 11px; font-weight: 600; color: var(--ink-dim); padding: 0 6px; margin-bottom: 2px; }
+.fw-switch {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
+  background: var(--bg-inset); padding: 3px; border: 1px solid var(--border); border-radius: 6px;
+}
+.fw-btn {
+  appearance: none; border: 1px solid transparent; background: transparent;
+  color: var(--ink-mid); font-family: var(--mono); font-size: 13px; font-weight: 600;
+  padding: 7px 0; border-radius: 4px; cursor: pointer;
+}
+.fw-btn.active { background: var(--bg-panel); border-color: var(--amber); color: var(--amber); }
+.nav-btn {
+  appearance: none; width: 100%; text-align: left; background: transparent;
+  border: 1px solid transparent; color: var(--ink-mid); font-family: var(--sans);
+  font-size: 13.5px; font-weight: 500; padding: 8px 10px; border-radius: 6px; cursor: pointer;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.nav-btn:hover { background: var(--bg-hover); color: var(--ink); }
+.nav-btn.active { background: var(--amber-dim); border-color: rgba(216,155,60,0.35); color: var(--ink); font-weight: 600; }
+.nav-pill { font-family: var(--mono); font-size: 11px; color: var(--amber); }
+.preset-btn {
+  appearance: none; width: 100%; text-align: left; background: var(--bg-inset);
+  border: 1px solid var(--border); color: var(--ink-mid); font-family: var(--sans);
+  font-size: 12px; padding: 7px 10px; border-radius: 5px; cursor: pointer;
+  display: flex; justify-content: space-between; align-items: center; gap: 6px;
+}
+.preset-btn:hover { border-color: var(--border-strong); color: var(--ink); background: var(--bg-hover); }
+.preset-btn.clear-btn { background: transparent; color: var(--ink-dim); border-style: dashed; }
+.side-footer {
+  margin-top: auto; padding: 10px; background: var(--bg-inset);
+  border: 1px solid var(--border); border-radius: 6px;
+  font-size: 11.5px; color: var(--ink-dim); line-height: 1.45;
+}
+.side-footer strong { display: block; color: var(--jade); font-weight: 600; margin-bottom: 2px; }
+
+.main { flex: 1; overflow-y: auto; padding: 24px 28px; }
+.view { display: none; }
+.view.active { display: block; }
+.workbench { display: grid; grid-template-columns: minmax(480px, 1fr) 416px; gap: 24px; align-items: start; }
+.section-bar { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 12px; }
+.section-bar h2 { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); }
+.section-bar .hint { font-family: var(--mono); font-size: 12px; color: var(--ink-dim); }
+
+.module-list { display: flex; flex-direction: column; gap: 8px; }
+.mod-row {
+  display: grid; grid-template-columns: 22px 1fr auto; gap: 12px; align-items: start;
+  padding: 12px 14px; background: var(--bg-panel); border: 1px solid var(--border);
+  border-radius: 6px; cursor: pointer; user-select: none;
+}
+.mod-row:hover { border-color: var(--border-strong); background: var(--bg-hover); }
+.mod-row.selected { border-color: var(--amber); background: rgba(216,155,60,0.06); }
+.mod-row.reserved { background: #16181B; border-style: dashed; }
+.mod-row.reserved.selected { border-color: #5B9BD5; background: rgba(91,155,213,0.08); }
+.mod-check {
+  width: 18px; height: 18px; margin-top: 2px; border-radius: 4px;
+  border: 1.5px solid var(--border-strong); background: var(--bg-inset);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 700; color: #111;
+}
+.mod-row.selected .mod-check { background: var(--amber); border-color: var(--amber); }
+.mod-row.reserved.selected .mod-check { background: #5B9BD5; border-color: #5B9BD5; }
+.mod-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mod-dot { width: 8px; height: 8px; border-radius: 2px; flex: 0 0 8px; }
+.mod-name { font-size: 14px; font-weight: 600; color: var(--ink); }
+.mod-tag {
+  font-size: 11px; padding: 1px 6px; border-radius: 3px;
+  background: var(--bg-inset); border: 1px solid var(--border); color: var(--ink-mid);
+}
+.mod-tag.live { color: var(--jade); border-color: rgba(61,166,114,0.35); }
+.mod-tag.reserved { color: #7DAED9; border-color: rgba(91,155,213,0.35); }
+.mod-desc { margin-top: 4px; font-size: 12.5px; color: var(--ink-dim); }
+.mod-cost {
+  text-align: right; font-family: var(--mono); font-size: 12px;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.mod-cost .primary { color: var(--ink); font-weight: 600; }
+.mod-cost .secondary { color: var(--ink-dim); font-size: 11px; margin-top: 2px; }
+
+.reserved-header {
+  margin-top: 20px; margin-bottom: 10px;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.compact-toggle {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--ink-mid); cursor: pointer;
+}
+.compact-toggle input { accent-color: var(--amber); cursor: pointer; }
+
+.deck { display: flex; flex-direction: column; gap: 14px; position: sticky; top: 0; }
+.panel { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 6px; padding: 15px 16px; }
+.panel-title {
+  font-size: 13.5px; font-weight: 600; color: var(--ink); margin: 0 0 12px;
+  display: flex; justify-content: space-between; align-items: center;
+}
+.meter { margin-bottom: 13px; }
+.meter:last-child { margin-bottom: 0; }
+.meter-row { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 5px; font-size: 12.5px; }
+.meter-label { color: var(--ink-mid); font-weight: 500; }
+.meter-val { font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; color: var(--ink); }
+.meter-val.over { color: var(--coral); font-weight: 700; }
+.bar-track {
+  height: 10px; background: var(--bg-inset); border: 1px solid var(--border);
+  border-radius: 3px; overflow: hidden; display: flex;
+}
+.bar-track.over { border-color: var(--coral); }
+.bar-seg { height: 100%; transition: width 160ms ease; }
+.meter-sub {
+  margin-top: 4px; display: flex; justify-content: space-between;
+  font-family: var(--mono); font-size: 11px; color: var(--ink-dim); font-variant-numeric: tabular-nums;
+}
+.cave-grid {
+  display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px;
+  margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);
+}
+.cave-cell { background: var(--bg-inset); border: 1px solid var(--border); border-radius: 4px; padding: 7px 8px; }
+.cave-cell .c-name { font-size: 11px; color: var(--ink-mid); }
+.cave-cell .c-num { font-family: var(--mono); font-size: 11px; color: var(--ink); margin-top: 2px; font-variant-numeric: tabular-nums; }
+.cave-cell .bar-track { height: 5px; margin-top: 5px; }
+
+.notes-list { display: flex; flex-direction: column; gap: 6px; }
+.note-item {
+  font-size: 12.5px; padding: 7px 10px; border-radius: 4px;
+  background: var(--bg-inset); border-left: 3px solid var(--border-strong); color: var(--ink-mid);
+}
+.note-item.ok { border-left-color: var(--jade); }
+.note-item.warn { border-left-color: var(--amber); color: var(--ink); }
+.note-item.error { border-left-color: var(--coral); color: #F5A398; background: var(--coral-dim); }
+
+.cli-box {
+  background: var(--bg-inset); border: 1px solid var(--border); border-radius: 4px;
+  padding: 9px 10px; font-family: var(--mono); font-size: 11px; color: var(--ink-mid);
+  word-break: break-all; display: flex; gap: 8px; align-items: flex-start; justify-content: space-between;
+}
+.copy-btn {
+  appearance: none; flex: 0 0 auto; background: var(--bg-panel);
+  border: 1px solid var(--border-strong); color: var(--ink-mid);
+  font-size: 11px; padding: 3px 8px; border-radius: 4px; cursor: pointer;
+}
+.copy-btn:hover { color: var(--ink); border-color: var(--amber); }
+
+.build-btn {
+  appearance: none; width: 100%; padding: 12px 16px; border-radius: 6px;
+  border: 1px solid var(--amber); background: var(--amber); color: #14120E;
+  font-family: var(--sans); font-size: 14px; font-weight: 700; cursor: pointer;
+}
+.build-btn:hover:not(:disabled) { filter: brightness(1.06); }
+.build-btn:disabled { background: var(--bg-inset); border-color: var(--border); color: var(--ink-dim); cursor: not-allowed; }
+.build-status {
+  margin-top: 10px; padding: 11px 12px; border-radius: 5px;
+  background: var(--bg-inset); border: 1px solid var(--border); font-size: 12.5px; display: none;
+}
+.build-status.show { display: block; }
+.build-status.ok { border-color: rgba(61,166,114,0.5); }
+.build-status.err { border-color: rgba(217,91,74,0.5); color: #F5A398; }
+.dl-row { margin-top: 10px; display: flex; gap: 8px; }
+.dl-link {
+  display: inline-block; text-decoration: none; background: var(--jade);
+  color: #0D1611; font-weight: 700; font-size: 12.5px; padding: 7px 12px; border-radius: 5px;
+}
+.ghost-btn {
+  appearance: none; background: var(--bg-panel); border: 1px solid var(--border-strong);
+  color: var(--ink); font-size: 12.5px; padding: 7px 12px; border-radius: 5px; cursor: pointer;
+}
+.mono-kv {
+  margin-top: 6px; font-family: var(--mono); font-size: 11.5px;
+  color: var(--ink-mid); line-height: 1.55; word-break: break-all;
+}
+
+.map-table {
+  width: 100%; border-collapse: collapse; background: var(--bg-panel);
+  border: 1px solid var(--border); border-radius: 6px; overflow: hidden;
+}
+.map-table th, .map-table td {
+  text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); font-size: 12.5px;
+}
+.map-table th { background: var(--bg-inset); color: var(--ink-dim); font-weight: 600; }
+.map-table td.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; color: var(--ink); }
+.map-table tr.active-row { background: rgba(216,155,60,0.07); }
+.receipt-pre {
+  background: var(--bg-inset); border: 1px solid var(--border); border-radius: 6px;
+  padding: 14px; font-family: var(--mono); font-size: 11.5px; color: var(--ink-mid);
+  overflow-x: auto; max-height: 70vh;
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-title">open-gfx100ii 定制台</div>
+      <div class="brand-sub">Slot 2 RAM-Only · 自由勾选打包</div>
+    </div>
+
+    <div class="side-group">
+      <div class="side-heading">机身固件版本</div>
+      <div class="fw-switch">
+        <button class="fw-btn active" data-fw="2.50">v2.50</button>
+        <button class="fw-btn" data-fw="2.51">v2.51</button>
+      </div>
+    </div>
+
+    <div class="side-group">
+      <div class="side-heading">工作区</div>
+      <button class="nav-btn active" data-view="builder">
+        <span>模块配装</span>
+        <span class="nav-pill" id="nav-count">6 项</span>
+      </button>
+      <button class="nav-btn" data-view="memmap">
+        <span>内存映射</span>
+        <span class="nav-pill">Section 4/5</span>
+      </button>
+      <button class="nav-btn" data-view="receipt">
+        <span>构建收据</span>
+        <span class="nav-pill" id="nav-receipt-tag">—</span>
+      </button>
+    </div>
+
+    <div class="side-group">
+      <div class="side-heading">常用配装预设</div>
+      <div id="preset-list"></div>
+      <button class="preset-btn clear-btn" id="clear-btn">清空勾选</button>
+    </div>
+
+    <div class="side-footer">
+      <strong>RAM-Only 安全边界</strong>
+      仅生成 Slot 2 启动文件（ffboot.bin + marble_init.bin）或本地清单，绝不写入 NOR / NVRAM；拔卡重启即恢复 100% 原厂固件。
+    </div>
+  </aside>
+
+  <main class="main">
+    <section id="view-builder" class="view active">
+      <div class="workbench">
+        <div>
+          <div class="section-bar">
+            <h2>可用模块（自由组合，支持全部 63 种非空配装）</h2>
+            <span class="hint" id="selected-summary">已选 0 项</span>
+          </div>
+          <div class="module-list" id="live-modules"></div>
+
+          <div class="reserved-header">
+            <h2 style="margin:0; font-size:14px; color:var(--ink-mid);">未来研究预留插槽（仅空间预算推演）</h2>
+            <label class="compact-toggle">
+              <input type="checkbox" id="compact-bss-chk">
+              <span>模拟 RAW 紧凑状态区（960 B）</span>
+            </label>
+          </div>
+          <div class="module-list" id="reserved-modules"></div>
+        </div>
+
+        <div class="deck">
+          <div class="panel">
+            <div class="panel-title">
+              <span>实时字节预算</span>
+              <span id="budget-verdict" style="font-family:var(--mono); font-size:11.5px;"></span>
+            </div>
+
+            <div class="meter">
+              <div class="meter-row">
+                <span class="meter-label">Section-4 总暂存池</span>
+                <span class="meter-val" id="m-s4-total">0 / 6,336 B</span>
+              </div>
+              <div class="bar-track" id="b-s4-total"></div>
+              <div class="meter-sub">
+                <span id="m-s4-rx">RX 0 / 3,224 B</span>
+                <span id="m-s4-data">数据尾 0 / 3,112 B</span>
+              </div>
+            </div>
+
+            <div class="meter">
+              <div class="meter-row">
+                <span class="meter-label">SAFE_LOW_BSS 运行期状态内存</span>
+                <span class="meter-val" id="m-bss">0 / 2,368 B</span>
+              </div>
+              <div class="bar-track" id="b-bss"></div>
+              <div class="meter-sub">
+                <span id="m-bss-free">余量 2,368 B</span>
+                <span>尾端保留 64 B 哨兵</span>
+              </div>
+            </div>
+
+            <div class="cave-grid" id="sec5-grid"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-title"><span>配装提示</span></div>
+            <div class="notes-list" id="notes-list"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-title">
+              <span>一键本地生成</span>
+              <span id="packager-badge" style="font-family:var(--mono); font-size:11px; color:var(--ink-dim);"></span>
+            </div>
+            <button class="build-btn" id="build-btn">生成并校验当前配装</button>
+            <div class="build-status" id="build-status"></div>
+            <div style="margin-top:12px;">
+              <div style="font-size:11.5px; color:var(--ink-dim); margin-bottom:5px;">等效 CLI 命令</div>
+              <div class="cli-box">
+                <span id="cli-cmd"></span>
+                <button class="copy-btn" id="copy-cli">复制</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-memmap" class="view">
+      <div class="section-bar">
+        <h2>GFX100 II Section 4 / Section 5 内存分区映射</h2>
+        <span class="hint" id="map-fw-tag">v2.50</span>
+      </div>
+      <table class="map-table">
+        <thead>
+          <tr>
+            <th>区域</th>
+            <th>虚拟地址范围</th>
+            <th>用途</th>
+            <th>总容量</th>
+            <th>当前配装占用</th>
+          </tr>
+        </thead>
+        <tbody id="memmap-body"></tbody>
+      </table>
+    </section>
+
+    <section id="view-receipt" class="view">
+      <div class="section-bar">
+        <h2>最新构建校验收据</h2>
+        <span class="hint" id="receipt-subtitle">尚未构建</span>
+      </div>
+      <pre class="receipt-pre" id="receipt-json">请先在「模块配装」中勾选所需模块并点击生成。</pre>
+    </section>
+  </main>
+</div>
+
+<script>
+const state = {
+  fw: "2.50",
+  catalog: null,
+  selected: new Set(["og-24p", "oversampled-4k", "shutter-180", "fast-waveform", "hdmi-4x3", "raw-a"]),
+  compactBss: false,
+  budget: null,
+  building: false,
+  lastReceipt: null,
+};
+
+function fmtB(n) {
+  return Number(n).toLocaleString("en-US") + " B";
+}
+
+function renderPresets() {
+  const host = document.getElementById("preset-list");
+  host.innerHTML = "";
+  for (const p of state.catalog.presets) {
+    const btn = document.createElement("button");
+    btn.className = "preset-btn";
+    btn.innerHTML = `<span>${p.name}</span><span style="font-family:var(--mono);font-size:11px;color:var(--ink-dim)">${p.features.length}</span>`;
+    btn.onclick = () => {
+      state.selected = new Set(p.features);
+      renderModules();
+      refreshBudget();
+    };
+    host.appendChild(btn);
+  }
+}
+
+function renderModules() {
+  const liveHost = document.getElementById("live-modules");
+  const resHost = document.getElementById("reserved-modules");
+  liveHost.innerHTML = "";
+  resHost.innerHTML = "";
+  const hasRaw = state.selected.has("raw-a");
+
+  for (const m of state.catalog.modules) {
+    const isSel = state.selected.has(m.id);
+    const row = document.createElement("div");
+    row.className = "mod-row" + (isSel ? " selected" : "") + (m.buildable ? "" : " reserved");
+    row.dataset.id = m.id;
+    let s4 = m.sec4_rx_bytes + m.sec4_data_bytes;
+    if (m.id === "hdmi-4x3" && hasRaw) s4 = 28 + 116;
+    const bssShow = (m.id === "raw-a" && state.compactBss) ? m.compact_bss_bytes : m.bss_bytes;
+    const tagCls = m.buildable ? "live" : "reserved";
+
+    row.innerHTML = `
+      <div class="mod-check">${isSel ? "✓" : ""}</div>
+      <div>
+        <div class="mod-head">
+          <span class="mod-dot" style="background:${m.color}"></span>
+          <span class="mod-name">${m.name}</span>
+          <span class="mod-tag ${tagCls}">${m.evidence}</span>
+        </div>
+        <div class="mod-desc">${m.summary}</div>
+      </div>
+      <div class="mod-cost">
+        <div class="primary">S4 ${fmtB(s4)}</div>
+        <div class="secondary">${bssShow > 0 ? "BSS " + fmtB(bssShow) : "BSS 0 B"}</div>
+      </div>
+    `;
+    row.onclick = () => {
+      if (state.selected.has(m.id)) state.selected.delete(m.id);
+      else state.selected.add(m.id);
+      renderModules();
+      refreshBudget();
+    };
+    (m.buildable ? liveHost : resHost).appendChild(row);
+  }
+}
+
+async function refreshBudget() {
+  const feats = state.catalog.modules.map(m => m.id).filter(id => state.selected.has(id));
+  const res = await fetch("/api/budget", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ features: feats, compact_raw_bss: state.compactBss }),
+  });
+  state.budget = await res.json();
+  renderTelemetry();
+  renderMemMap();
+}
+
+function renderStackedBar(el, segments, cap, isOver) {
+  el.innerHTML = "";
+  el.className = "bar-track" + (isOver ? " over" : "");
+  const denom = Math.max(cap, segments.reduce((a, s) => a + s.val, 0));
+  for (const s of segments) {
+    if (s.val <= 0) continue;
+    const seg = document.createElement("div");
+    seg.className = "bar-seg";
+    seg.style.width = ((s.val / denom) * 100).toFixed(2) + "%";
+    seg.style.background = s.color;
+    seg.title = `${s.name}: ${fmtB(s.val)}`;
+    el.appendChild(seg);
+  }
+}
+
+function renderTelemetry() {
+  const b = state.budget;
+  if (!b) return;
+
+  const liveCnt = b.live_selected.length;
+  const resCnt = b.reserved_selected.length;
+  document.getElementById("nav-count").textContent = liveCnt + " 项";
+  document.getElementById("selected-summary").textContent =
+    resCnt > 0 ? `已选 ${liveCnt} 项 + ${resCnt} 项模拟` : `已选 ${liveCnt} 项`;
+
+  const vEl = document.getElementById("budget-verdict");
+  if (b.can_build_now) {
+    vEl.textContent = "预算充裕 · 可直接生成";
+    vEl.style.color = "var(--jade)";
+  } else if (resCnt > 0 && b.fits_ffboot) {
+    vEl.textContent = "模拟空间足够（含预留项）";
+    vEl.style.color = "#7DAED9";
+  } else if (b.selected.length === 0) {
+    vEl.textContent = "未选择模块";
+    vEl.style.color = "var(--ink-dim)";
+  } else {
+    vEl.textContent = "超出单卡空间预算";
+    vEl.style.color = "var(--coral)";
+  }
+
+  const s4Over = b.sec4_rx.used > b.sec4_rx.cap || b.sec4_total.used > b.sec4_total.cap;
+  const mS4 = document.getElementById("m-s4-total");
+  mS4.textContent = `${fmtB(b.sec4_total.used)} / ${fmtB(b.sec4_total.cap)}`;
+  mS4.className = "meter-val" + (s4Over ? " over" : "");
+  document.getElementById("m-s4-rx").textContent = `RX 代码 ${fmtB(b.sec4_rx.used)} / ${fmtB(b.sec4_rx.cap)}`;
+  document.getElementById("m-s4-data").textContent = b.sec4_data.spill_to_rx > 0
+    ? `数据 ${fmtB(b.sec4_data.used)}（${fmtB(b.sec4_data.spill_to_rx)} 借用 RX 尾）`
+    : `数据尾 ${fmtB(b.sec4_data.used)} / ${fmtB(b.sec4_data.cap)}`;
+  const s4Segs = b.breakdown.map(x => ({ name: x.name, val: x.sec4_rx + x.sec4_data, color: x.color }));
+  renderStackedBar(document.getElementById("b-s4-total"), s4Segs, b.sec4_total.cap, s4Over);
+
+  const bssOver = b.bss.used > b.bss.cap;
+  const mBss = document.getElementById("m-bss");
+  mBss.textContent = `${fmtB(b.bss.used)} / ${fmtB(b.bss.cap)}`;
+  mBss.className = "meter-val" + (bssOver ? " over" : "");
+  document.getElementById("m-bss-free").textContent =
+    b.bss.free >= 0 ? `余量 ${fmtB(b.bss.free)}` : `超出 ${fmtB(-b.bss.free)}`;
+  const bssSegs = b.breakdown.map(x => ({ name: x.name, val: x.bss, color: x.color }));
+  renderStackedBar(document.getElementById("b-bss"), bssSegs, b.bss.cap, bssOver);
+
+  const grid = document.getElementById("sec5-grid");
+  grid.innerHTML = "";
+  for (const [k, c] of Object.entries(b.sec5_caves)) {
+    const over = c.used > c.cap;
+    const pct = Math.min(100, (c.used / c.cap) * 100);
+    const cell = document.createElement("div");
+    cell.className = "cave-cell";
+    const fillCol = over ? "var(--coral)" : (k === "V12C" ? "#E06D53" : "#4BA3C3");
+    cell.innerHTML = `
+      <div class="c-name">${c.label}</div>
+      <div class="c-num">${fmtB(c.used)} / ${fmtB(c.cap)}</div>
+      <div class="bar-track ${over ? "over" : ""}">
+        <div class="bar-seg" style="width:${pct.toFixed(1)}%;background:${fillCol}"></div>
+      </div>
+    `;
+    grid.appendChild(cell);
+  }
+
+  const notes = document.getElementById("notes-list");
+  notes.innerHTML = "";
+  if (b.notes.length === 0) {
+    const extra = b.needs_eterna
+      ? "需在 firmware/ 放入对应 GFX100 II 与 ETERNA 55 官方 .DAT。"
+      : "当前组合不含 Open Gate，只需对应 GFX100 II 官方 .DAT（无需 ETERNA）。";
+    notes.innerHTML = `<div class="note-item ok">所选 ${liveCnt} 项零地址冲突。${extra}</div>`;
+  } else {
+    for (const text of b.notes) {
+      const div = document.createElement("div");
+      const cls = text.includes("超出") ? "error" : "warn";
+      div.className = `note-item ${cls}`;
+      div.textContent = text;
+      notes.appendChild(div);
+    }
+  }
+
+  const liveStr = b.live_selected.join(",") || "<features>";
+  const pkgFlag = state.catalog.packager_ready
+    ? " --sd-card --packager ../fujimod/target/release/gfx100ii-sd-card --zip"
+    : "";
+  document.getElementById("cli-cmd").textContent =
+    `python3 build.py --fw-version ${state.fw} --features ${liveStr} --firmware-dir firmware --out-dir build${pkgFlag}`;
+
+  const pkgBadge = document.getElementById("packager-badge");
+  pkgBadge.textContent = state.catalog.packager_ready ? "直出 Slot 2 ZIP" : "仅输出补丁清单";
+
+  const btn = document.getElementById("build-btn");
+  btn.disabled = state.building || !b.can_build_now;
+  btn.textContent = state.building
+    ? `正在合成并校验 GFX100 II v${state.fw}...`
+    : (state.catalog.packager_ready
+        ? `生成并验真 v${state.fw} Slot 2 启动包`
+        : `生成并校验 v${state.fw} 补丁清单`);
+}
+
+function renderMemMap() {
+  const b = state.budget;
+  if (!b) return;
+  document.getElementById("map-fw-tag").textContent = `GFX100 II v${state.fw}`;
+  const rows = [
+    ["Section-4 .text RX 空洞", "0x016F5368..0x016F6000", "视频补丁与引导跳板", 3224, b.sec4_rx.used],
+    ["Section-4 非代码段尾（3 块）", "0x01CABC70 / 0x01D02CE0 / 0x01DF5A80", "RAW-A / HDMI 压缩载荷", 3112, b.sec4_data.used],
+    ["shutter-180 独立尾字", "0x01DF5FFC..0x01DF6000", "180° 快门跨菜单状态字", 4, state.selected.has("shutter-180") ? 4 : 0],
+    ["SAFE_LOW_BSS", "0x02D12680..0x02D12FC0 (+64B 哨兵)", "RAW-A 运行期状态与日志", 2368, b.bss.used],
+    ["Page-0 RX Cave", "0x02D13060..0x02D14000", "RAW-A v1.0 + HDMI 4:3 运行代码", 4000, b.sec5_caves.V12C.used],
+    ["CAVE_A", "0x0355D330..0x0355E000", "未来 AF 核心预留", 3280, b.sec5_caves.CAVE_A.used],
+    ["CAVE_C", "0x0355CC70..0x0355D000", "未来 AF 核心预留", 912, b.sec5_caves.CAVE_C.used],
+  ];
+  const tb = document.getElementById("memmap-body");
+  tb.innerHTML = rows.map(([nm, rng, attr, cap, used]) => `
+    <tr class="${used > 0 ? "active-row" : ""}">
+      <td>${nm}</td>
+      <td class="mono">${rng}</td>
+      <td style="color:var(--ink-mid)">${attr}</td>
+      <td class="mono">${fmtB(cap)}</td>
+      <td class="mono" style="color:${used > cap ? "var(--coral)" : (used > 0 ? "var(--amber)" : "var(--ink-dim)")}">${fmtB(used)} (${((used/cap)*100).toFixed(1)}%)</td>
+    </tr>
+  `).join("");
+}
+
+async function runBuild() {
+  if (!state.budget || !state.budget.can_build_now || state.building) return;
+  state.building = true;
+  renderTelemetry();
+  const st = document.getElementById("build-status");
+  st.className = "build-status show";
+  st.textContent = "正在执行：官方 .DAT 校验 → 补丁合成 → 启动链校验与打包…";
+
+  try {
+    const res = await fetch("/api/build", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fw: state.fw, features: state.budget.live_selected }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "构建失败");
+    state.lastReceipt = data;
+    const isZip = Boolean(data.sd_packaged);
+    const dlName = (data.download_url || "").split("/").pop();
+    const shaShow = isZip ? data.zip_sha256 : data.manifest_sha256;
+    const uniText = data.unicorn && data.unicorn.skipped ? "（离线静态校验通过）" : "（Unicorn 全链验真通过）";
+
+    st.className = "build-status show ok";
+    st.innerHTML = `
+      <div style="color:var(--jade);font-weight:700;">构建通过 ${uniText}</div>
+      <div class="mono-kv">
+        产物: ${decodeURIComponent(dlName)}<br>
+        SHA-256: ${shaShow}<br>
+        Section-4 补丁字: ${data.sec4_words} · 链: ${(data.leaf_chain || []).join(" → ") || "pure-sec4"}
+      </div>
+      <div class="dl-row">
+        <a class="dl-link" href="${data.download_url}" download="${decodeURIComponent(dlName)}">${isZip ? "下载 Slot 2 ZIP" : "下载补丁清单 JSON"}</a>
+        <button class="ghost-btn" id="open-receipt-btn">查看完整收据</button>
+      </div>
+    `;
+    document.getElementById("open-receipt-btn").onclick = () => switchView("receipt");
+    document.getElementById("nav-receipt-tag").textContent = "PASS";
+    document.getElementById("receipt-subtitle").textContent = `${data.firmware} · ${shaShow.slice(0, 16)}`;
+    document.getElementById("receipt-json").textContent = JSON.stringify(data, null, 2);
+  } catch (err) {
+    st.className = "build-status show err";
+    st.textContent = "构建失败：" + err.message;
+  } finally {
+    state.building = false;
+    renderTelemetry();
+  }
+}
+
+function switchView(name) {
+  document.querySelectorAll(".nav-btn").forEach(b => b.classList.toggle("active", b.dataset.view === name));
+  document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === "view-" + name));
+}
+
+async function init() {
+  const res = await fetch("/api/catalog");
+  state.catalog = await res.json();
+  renderPresets();
+  renderModules();
+  await refreshBudget();
+
+  document.querySelectorAll(".fw-btn").forEach(b => {
+    b.onclick = () => {
+      state.fw = b.dataset.fw;
+      document.querySelectorAll(".fw-btn").forEach(x => x.classList.toggle("active", x.dataset.fw === state.fw));
+      renderTelemetry();
+      renderMemMap();
+    };
+  });
+  document.querySelectorAll(".nav-btn").forEach(b => {
+    b.onclick = () => switchView(b.dataset.view);
+  });
+  document.getElementById("clear-btn").onclick = () => {
+    state.selected.clear();
+    renderModules();
+    refreshBudget();
+  };
+  document.getElementById("compact-bss-chk").onchange = (e) => {
+    state.compactBss = e.target.checked;
+    renderModules();
+    refreshBudget();
+  };
+  document.getElementById("build-btn").onclick = runBuild;
+  document.getElementById("copy-cli").onclick = async () => {
+    const txt = document.getElementById("cli-cmd").textContent;
+    await navigator.clipboard.writeText(txt);
+    const btn = document.getElementById("copy-cli");
+    btn.textContent = "已复制";
+    setTimeout(() => (btn.textContent = "复制"), 1200);
+  };
+}
+
+init();
+</script>
+</body>
+</html>

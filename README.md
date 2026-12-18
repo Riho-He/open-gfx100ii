@@ -1,105 +1,122 @@
 # open-gfx100ii
 
-**简体中文** | [English](./README.en.md) | [更新日志](./CHANGELOG.md) | [发布说明 v0.2.2](https://github.com/Riho-He/open-gfx100ii/releases/tag/v0.2.2)
+**简体中文** | [English](./README.en.md) | [更新日志](./CHANGELOG.md) | [AI 一键部署指引](./DEPLOY_PROMPT.md) | [详细规格与实测](./ACHIEVEMENTS.md)
 
-![open-gfx100ii R3 四合一视频与监看套装总览](./docs/assets/01-overview-zh.svg)
+**FUJIFILM GFX100 II 纯内存（Slot 2 RAM-Only）开源视频、RAW 内录与监看增强套装（v0.3.0）。**
 
-**v0.2.2 · 180° 快门修复**　R3 四项功能均已在 GFX100 II v2.50 和 v2.51 上通过实机测试。切换帧率后，快门不再卡在 1/60。拨盘手动调整的速度会保留到下一次切换帧率。
+- **支持固件**：GFX100 II **`v2.50`** 与 **`v2.51`**（所有模块均支持双版本构建）
+- **完全无损**：100% 运行在易失内存，**绝不写入 NOR Flash 或 NVRAM**；关机拔卡（或普通开机）即瞬间恢复 100% 原厂固件
+- **自由组合**：默认单张 Slot 2 SD 卡即包含全部 **6 项功能（六合一全能套装）**，也提供**命令行与本地桌面勾选界面**，按需自由挑选任意组合（全部 63 种非空组合零冲突）
 
-**R3 是默认且唯一的组合包**，一张 Slot 2 卡同时提供 Open Gate 24P、8K 超采 4K、180° 快门跟随和 30 ms 白色波形图。四项功能也可独立构建。
+![open-gfx100ii 总览](./docs/assets/01-overview-zh.svg)
 
-**从旧版升级**　移除旧命令中的 `--target r2`，按机身固件版本重新构建。v2.51 机身需加 `--fw-version 2.51`。请成对替换同一次构建生成的 `ffboot.bin` 和 `marble_init.bin`。补丁仅在 RAM 中运行，不写入 NOR Flash 或 NVRAM。
-
-[本地构建与制卡](#4-快速上手本地一键构建与制作启动卡) · [AI 部署指引](./DEPLOY_PROMPT.md) · [实测与规格](./ACHIEVEMENTS.md)
+[一、六大功能详解](#一六大功能详解) · [二、相机冷启动与还原](#二相机冷启动与还原) · [三、制作启动卡（AI 陪跑 / 图形勾选 / 命令行）](#三制作启动卡) · [四、RAW 后期导出（fraw-tool）](#四raw-素材后期导出fraw-tool) · [五、后续研究方向](#五后续研究方向)
 
 ---
 
-## 1. 核心功能一览
+## 一、六大功能详解
 
-| 模块 | 借用的原厂档位 | 实际成像 CMOS 与画幅 | 实机验证输出能力 | 支持固件 | 状态 |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **真 4:3 Open Gate 24P**<br>(`opengate-24p`) | **替换 `35mm (4.8K 3:2)` 下的 `23.98P / 24.00P`**<br>*（菜单名称保持不变）* | **GF `1.00×` 满幅中画幅**<br>`43.3 × 32.5 mm` / **`1,407 mm²`**<br>（占完整 GFX 4:3 的 **97.8%**，全画幅 3:2 的 **1.63 倍**，等效 35mm `≈ 0.80×`） | 真 **`3840×2880`（4:3）** `23.98P & 24.00P`（双 HTS `0.000 ppm`）、全相位对焦（PDAF）、半按快门 / `AF-ON` 零视角跳变、机内原生回放、ProRes HQ/422/LT | `v2.50` / `v2.51` | **实机通过** |
-| **真 8K `1×1` 超采 4K**<br>(`oversampled-4k`) | **替换 `Premista (5.4K 17:9)` 下的 `23.98–29.97P`**<br>*（菜单名称保持不变）* | **APS-H 画幅** — **GF `1.52×`**（`1.5167×`）<br>`28.9 × 16.2 mm` / **`469 mm²`**（对角线 `33.1 mm`）<br>（等效 35mm **`1.25×`**，比 Super35 大 **35%**、比 APS-C 大 **51%**） | 直接驱动原厂 `SPI 12` **`7680×4320` `1×1`** 全像素无跳行读出 → XP5 **RZL2** 硬件精确 `2.000×` 整数超采 → **`3840×2160`**（`23.98 / 24 / 25 / 29.97P`），支持 **H.265 4:2:2 10-bit** 与 **ProRes**，机内原生 4K 回放 | `v2.50` / `v2.51` | **实机通过** |
-| **180° 快门角自动跟随**<br>(`shutter-180`) | **不占任何分辨率档位**<br>（视频 **S / M** 手动快门全局生效，需关高频防频闪与高速录像） | 所有原厂与补丁视频模式通用 | 切换帧率自动联动 **180° 快门**（`23.98/24→1/48`、`25→1/50`、`29.97→1/60`、`50→1/100`、`59.94→1/120`）；支持拨盘手动覆盖；借助易失内存（`0x01DF5FFC`）跨菜单重载不回退 | `v2.50` / `v2.51` | **实机通过** |
-| **30 帧高刷波形图**<br>(`fast-waveform`) | **不占任何拍摄档位**<br>（沿用原厂白色波形图菜单，无新增开关或文字改动） | 所有原厂与补丁视频模式通用<br>*（仅加速白色 Waveform；Parade 与 Vectorscope 维持原厂 `200 ms`）* | 将刷新间隔从原厂 **`200 ms`（约 5 帧）** 缩短至 **`30 ms`（最高 30 帧** — 30/60 Hz 输入 `30 帧`、24 Hz 输入 `24 帧`，**原厂 6 倍**）；完整保留原厂 4 布局、17 项计算参数、忙保护、资源失败重试、32 位计时跨零、OFF 旁路与 32 字节启动指纹防误写（`0` 浮点/SIMD） | `v2.50` / `v2.51` | **实机通过** |
-| **R3 四合一单卡套装**<br>(`r3`，默认推荐) | **以上 4 项同时运行在单张 Slot 2 SD 卡上**<br>其余所有原厂档位 100% 保持原样 | Open Gate 4:3 + APS-H 8K→4K + 180° 快门 + 30 帧波形图同卡共存 | Section 4 空洞共占 `908` 字（仍余 `552 B` 空闲），`0` 浮点/SIMD 指令，`0` 字节 NOR/NVRAM 写入，全 4 模块 Unicorn 仿真 + 逐字节 SD 卡审计通过 | `v2.50` / `v2.51` | **实机通过** |
+所有功能均**不改动原厂菜单文字**（保证全语言菜单兼容与极简安全）：只有前两项各借用一个极少使用的电影裁切档位，其余四项不占任何原厂拍摄档位。
 
-> **为什么相机菜单里没有改名？**  
-> 为了保持极简并 100% 兼容相机所有语言菜单，补丁**不会改动原厂菜单文字**，而是借用了两个日常极少使用的电影裁切档位（`35mm 4.8K 3:2` 与 `Premista 5.4K`）。所有常用原厂模式——**`8K`、`DCI 8K`、`4K HQ`、`4K`、`DCI 4K`、`FHD`** 及**全部拍照模式**——**100% 原封不动**。具体选法见下方[实机操作与档位速查](#2-实机操作与档位速查)。
->
-> **选择与机身一致的固件版本**
-> 两版默认都构建 R3。机身为 v2.51 时加上 `--fw-version 2.51`，省略版本参数时按 v2.50 构建。`--target all --sd-card` 生成五份清单，只打包 R3。同一张卡必须使用同一包里的两个启动文件。
+> **完全不受影响的原厂功能**：原厂 **`8K (16:9)`**、**`DCI 8K (17:9)`**、**`4K HQ`**、**`4K (16:9)`**、**`DCI 4K (17:9)`**、**`FHD`**、RGB Parade / Vectorscope，以及**全部静态拍照模式** 100% 保持原厂。
 
-### 实际 CMOS 成像面积对照（基于 GFX100 II `3.76 µm` 单像元）
+### 1. 真 4:3 Open Gate（`3840×2880` · 23.98P / 24P） `og-24p`
+
+- **有什么用**：解放整块中画幅 4:3 传感器（`1.00×` 无裁切，面积是 35mm 全画幅 3:2 的 `1.63 倍`），适合变宽镜头、电影 4:3 构图及横竖屏二次裁切。
+- **具体规格**：真 `3840×2880`（4:3），`23.98P` 与 `24.00P`，支持 Apple ProRes 422 HQ / 422 / LT；保留完整相位对焦（PDAF）、半按快门 / `AF-ON` 视角零跳变、机内原生回放。
+- **相机里怎么开**：`视频模式` → `动画设置` → `动画模式` → 选 **`35mm (4.8K 3:2)`** → 帧率选 **`23.98P`** 或 **`24.00P`**。
+- **怎么确认已生效**：菜单名仍显示 `35mm (4.8K 3:2)`，但实时取景立刻变为满幅 4:3 大视野，半按对焦无裁切跳变，录出文件为 `3840×2880` 且机内可直接回放。
+
+### 2. 8K 超采 4K（`3840×2160` · 23.98–29.97P） `oversampled-4k`
+
+- **有什么用**：告别原厂普通 4K 30P 跳行读出带来的锐度损失与摩尔纹，用原厂 8K 全像素无跳行读出（`7680×4320`）经硬件精确 2× 超采输出高解析力 4K。
+- **具体规格**：标准 `3840×2160`（16:9），支持 `23.98 / 24 / 25 / 29.97P`；画幅与原厂 8K 一致（**APS-H**，相对 GFX 裁切 `1.52×`，等效 35mm `1.25×`，比 Super35 大 35%、比 APS-C 大 51%）；支持 **H.265 4:2:2 10-bit**（SD 卡可直录）与 **ProRes**，支持机内原生回放。
+- **相机里怎么开**：`视频模式` → `动画设置` → `动画模式` → 选 **`Premista (5.4K)`** → 帧率选 **`23.98P / 24P / 25P / 29.97P`**。
+- **怎么确认已生效**：菜单名仍显示 `Premista (5.4K)`，取景比例由 17:9 变为标准 `16:9`，视野与原厂 `8K` 模式完全一致，录出标准 4K 文件。
+
+### 3. 180° 快门角自动跟随 `shutter-180`
+
+- **有什么用**：像电影机一样，在视频模式下切换帧率时快门速度自动保持标准 180° 运动模糊比例，不必每次切帧率再手动算快门。
+- **具体规格**：自动联动 **`23.98/24P → 1/48`**、**`25P → 1/50`**、**`29.97P → 1/60`**、**`50P → 1/100`**、**`59.94P → 1/120`**；切帧率后随时可拧拨盘手动改速（含从 `1/60` 向两边自由微调），进出菜单不弹回，直到下一次切换帧率才重新自动跟随。
+- **相机里怎么开**：不占用分辨率档位，在 **视频模式 S 档或 M 档（手动快门）** 全局自动生效（需关闭 **`高频防频闪`** 与 **`高速录像`**）。
+- **注意边界**：拍照模式、自动快门、BULB、高频防频闪和高速录像均 100% 走原厂逻辑。
+
+### 4. 30 帧高刷白色波形图 `fast-waveform`
+
+- **有什么用**：原厂白色波形图每 `200 ms` 才刷新一次（约 5 帧），运镜或拉曝光时卡顿明显；提速至 `30 ms`（最高 **30 帧**，原厂 6 倍）后实时跟手顺滑。
+- **具体规格**：30/60 Hz 监看最高 `30 fps`，24 Hz 监看 `24 fps`；100% 保留原厂 4 种尺寸/位置布局、曝光读数精度与保护机制。
+- **相机里怎么开**：不占用拍摄档位，直接在原厂 **`显示自定义设置`** 中开启 **白色波形图（Waveform）** 即可。
+- **注意边界**：仅加速白色 Waveform；RGB Parade 与 Vectorscope 保持原厂刷新率不变。
+
+### 5. Open Gate HDMI 4:3 居中监看 `hdmi-4x3`
+
+- **有什么用**：解决外接普通 HDMI 监看器/录机（如 Atomos Ninja 等）看 Open Gate 4:3 时画面被横向拉伸的问题，让外接监看画面保持正确 4:3 几何比例。
+- **具体规格**：保持标准 16:9 HDMI 信号输出，将 4:3 有效画面上下撑满、左右居中加等宽黑边——**FHD（`1920×1080`）输出 `1440×1080`（两侧各 `240 px` 黑边）**，**UHD（`3840×2160`）输出 `2880×2160`（两侧各 `480 px` 黑边）**；不改动机内编码流、LCD/EVF 取景或 HDMI 协商参数。
+- **相机里怎么开**：与 `og-24p` 搭配装入后自动生效；在 Open Gate `23.98P / 24.00P` 且**关闭 HDMI RAW 输出**时，接通 HDMI 外接监视器即可看到居中 4:3 画面。
+- **注意边界**：仅作用于 Open Gate 23.98/24P 常规 HDMI 监看；切到其他 16:9 档位自动恢复满宽，开启 HDMI RAW 时走原厂逻辑。
+
+### 6. 机内 12-bit 无压缩 Bayer RAW 内录（RAW-A v1.0 · 已测通过 / 日常可用） `raw-a`
+
+- **有什么用**：无需外接 Atomos 录机，直接把传感器去马赛克前的 **12-bit 无压缩 Bayer RAW** 持续写入 **Slot 1 CFexpress Type B** 卡；同时完整保留原厂同期 `.MOV`（含 24-bit/48 kHz 音频）与 LCD/EVF 实时监看。
+- **具体规格**：
+  - 支持 **Open Gate 4:3 `3840×2880`（`23.98P / 24.00P`，约 `423 MB/s`）** 与 **4K 16:9（`23.98 / 24 / 25 / 29.97P`，约 `321–402 MB/s`）**；遇到 8K / 5.8K 自动安全跳过，不影响原厂录制。
+  - **已修复防覆盖与长录限制**：开机自动探测 Slot 1 已有文件并顺延编号（`G50000.FRW .. G59999.FRW`），重启或换卡绝不覆盖旧素材；解除时长与段数限制，卡满或写入出错时优雅收尾不死机。
+  - **逐帧相机真实元数据**：每帧自动写入实时相机白平衡、ISO、快门、光圈、帧率与音画同步时间戳，配合仓库内置 [`tools/fraw-tool/`](./tools/fraw-tool/) 直接零中间盘输出色彩标定好的 **CinemaDNG + 24-bit/48 kHz BWF WAV**（支持 **`--compression sof3` 逐位无损压缩，磁盘体积直接减半**）进达芬奇调色。
+- **相机里怎么开**：不占用任何额外档位；开机后正常按录影键拍 Open Gate 或 4K 视频，相机在录原厂 `.MOV` 的同时自动在 Slot 1 根目录同步写出 `G5xxxx.FRW`（并在 `DCIM/101_FUJI/` 写出配套元数据 `O5xxxx.BIN`）。
+- **重要提醒（与纯 ProRes / H.265 的取舍）**：装入 `raw-a` 后目前**没有机内开关可临时关闭 RAW**——只要使用含 `raw-a` 的启动卡，拍 Open Gate / 4K 时**一定会同时写入 RAW `.FRW`（Open Gate 约 `25 GB/分钟`）+ 原厂 `.MOV`（ProRes / H.265）**，且建议拍 RAW 时将伴随 `.MOV` 设为 **ProRes 422 LT**（或低码率 H.265）给 CFexpress 写卡留足余量。**如果平时只需要拍纯 Open Gate ProRes（不需要 RAW），构建时请不要勾选 `raw-a`**（只装 `R3` 四合一或不含 `raw-a` 的五合一），或者准备两张 Slot 2 SD 卡分别放「日常纯 ProRes」与「RAW 专用」，换卡冷启动 3 秒切换。
+- **存储卡要求**：Slot 1 请使用持续写速 `≥ 450 MB/s`（推荐 **VPG400**）的 **CFexpress Type B（exFAT）** 卡；断电等极端情况可用 `fraw-tool recover` 无损恢复所有已写完整帧。
+
+### 画幅与成像面积对照
 
 ![GFX100 II 实际 CMOS 成像画幅等比例叠图](./docs/assets/02-sensor-areas-zh.svg)
 
-| 模式 / 画幅参照 | 实际读出像素 | 物理尺寸 | 对角线 | 有效面积 | 相对 GFX 裁切 | 等效 35mm | 直观面积对比 |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **GFX100 II 完整 4:3**（参考） | `11648 × 8736` | `43.8 × 32.9 mm` | `54.8 mm` | `1,439 mm²` | `1.00×` | `0.79×` | 100% GFX 4:3（全画幅 3:2 的 `1.67×`） |
-| **Open Gate 4:3（23.98 / 24P）** | `11520 × 8640`（3×3 → `3840×2880`） | **`43.3 × 32.5 mm`** | **`54.2 mm`** | **`1,407 mm²`** | **`1.00×`**（GF） | **`≈ 0.80×`** | **97.8%** GFX 4:3 / **1.63×** 全画幅 3:2 |
-| **8K `1×1` 超采 4K 30P** | `7680 × 4320`（`1×1` → `3840×2160`） | **`28.9 × 16.2 mm`** | **`33.1 mm`** | **`469 mm²`** | **`1.52×`**（`1.5167×`） | **`1.25×`**（**APS-H**） | **32.6%** GFX 4:3 / **43.5%** GFX 16:9 / **64.3%** 全画幅 16:9 / **1.35×** Super35 / **1.51×** APS-C |
-| *35mm 全画幅 16:9（参考）* | — | `36.0 × 20.25 mm` | `41.3 mm` | `729 mm²` | `1.22×` | `1.00×` | 标准全画幅 16:9 参考 |
-| *Super35 / APS-C 16:9（参考）* | — | `24.9×14.0` / `23.5×13.2 mm` | `28.6` / `27.0 mm` | `349` / `311 mm²` | `1.76×` / `1.86×` | `1.45×` / `1.53×` | 均小于 8K `1×1` 的 APS-H 成像区 |
+| 模式 / 参照 | 读出像素 → 输出 | 实际物理画幅 | 等效 35mm | 面积对比 |
+| :--- | :--- | :--- | :--- | :--- |
+| **GFX100 II 完整 4:3**（参考） | `11648×8736` | `43.8 × 32.9 mm`（`1,439 mm²`） | `0.79×` | 100% GFX 4:3 |
+| **Open Gate 4:3（23.98/24P）** | `11520×8640` → **`3840×2880`** | **`43.3 × 32.5 mm`**（`1,407 mm²`） | **`≈ 0.80×`** | **97.8%** GFX 4:3 / **1.63×** 全画幅 3:2 |
+| **8K 超采 4K（23.98–29.97P）** | `7680×4320` → **`3840×2160`** | **`28.9 × 16.2 mm`**（`469 mm²`） | **`1.25×`（APS-H）** | **1.35×** Super35 / **1.51×** APS-C（同原厂 8K 视角） |
+| *35mm 全画幅 16:9（参考）* | — | `36.0 × 20.25 mm`（`729 mm²`） | `1.00×` | 标准全画幅 16:9 |
+| *Super35 / APS-C 16:9（参考）* | — | `24.9×14.0` / `23.5×13.2 mm` | `1.45×` / `1.53×` | 均小于 8K 超采 4K 的 APS-H 区域 |
 
 ---
 
-## 2. 实机操作与档位速查
+## 二、相机冷启动与还原
 
 ![Slot 2 三步冷启动与菜单档位映射图](./docs/assets/03-usage-boot-zh.svg)
 
-制作好 Slot 2 启动 SD 卡后，按以下方法开机即可在内存中激活全部功能：
+准备好 Slot 2 启动 SD 卡后，按以下 4 步开机即可进入内存增强模式：
 
-1. **关机并重新插拔电池**（若机内开启了 `高性能 / 快速启动`，单拨电源只是休眠，必须先断电重装电池）。
-2. 将启动 SD 卡插入机身 **Slot 2（SD 卡槽）**（Slot 1 可正常插 CFexpress 录素材）。
-3. **同时按住「后指令拨盘（垂直往里按）+ `AF-ON`」不松手**，将电源开关拨到 **`ON`**。
-4. 开关拨到位后松开按键，亮屏即已进入内存增强模式；**下次关机拔卡或普通开机，立刻恢复 100% 原厂固件**。
+1. **关机并重装电池**：若机内开启了 `高性能 / 快速启动`，单拨开关只是休眠，必须先取下电池等 2 秒再装回。
+2. **插卡到 Slot 2**：将启动 SD 卡插入机身 **Slot 2（SD 卡槽）**（Slot 1 照常插 CFexpress 录素材）。
+3. **按组合键开机**：**按住「后指令拨盘（垂直往里按）+ `AF-ON`」不松手**，同时把电源开关拨到 **`ON`**。
+4. **松手完成**：开关拨到位后松开按键，亮屏即已生效。
 
-开机后，直接对照下表在相机原厂菜单中选用各项功能：
-
-| 你想开启的功能 | 替换了哪个原厂档位 | 相机菜单怎么点 | 怎么一眼确认已生效 |
-| :--- | :--- | :--- | :--- |
-| **真 4:3 Open Gate**<br>（`3840×2880` · GF `1.00×`） | **`35mm (4.8K 3:2)`**<br>（`23.98P` 与 `24.00P`） | **视频模式** → `动画设置` → `动画模式` → 选 **`35mm` / `4.8K (3:2)`** → 帧率选 **`23.98P`** 或 **`24.00P`**（Apple ProRes 422 / LT / HQ） | 实时取景立刻变为 **4:3 中画幅满幅大视野**（无 35mm 裁切，半按快门 / `AF-ON` 画面不跳裁切）；录出文件为 **`3840×2880`（4:3）**，机内可直接正常回放 |
-| **真 8K `1×1` 超采 4K**<br>（`3840×2160` · APS-H `1.52×`） | **`Premista (5.4K 17:9)`**<br>（`23.98 / 24 / 25 / 29.97P`） | **视频模式** → `动画设置` → `动画模式` → 选 **`Premista` / `5.4K`** → 帧率选 **`23.98P / 24P / 25P / 29.97P`**，编码选 **H.265 4:2:2 10-bit**（SD 卡可直录）或 **ProRes** | 取景比例从 `17:9` 变为标准 **`16:9`**，视野与原厂 `8K` 模式完全一致（APS-H `1.52×`）；录出文件为标准 **`3840×2160` 4K**，支持机内原生回放 |
-| **180° 快门角自动跟随**<br>（`1/48 ~ 1/120`） | **无** *（所有视频模式全局生效）* | **视频模式** → **S 档或 M 档** → **手动快门** → 关闭 **`高频防频闪`** 与 **`高速录像`** → 切换帧率即可 | 切帧率自动联动 `23.98/24→1/48`、`25→1/50`、`29.97→1/60`、`50→1/100`、`59.94→1/120`；拧拨盘可随时手动接管并保持；进出菜单不会回滚 |
-| **30 帧高刷波形图**<br>（`30 ms` · R3 已包含） | **无** *（沿用原厂波形图菜单）* | 在原厂 **`显示自定义设置`**（`DISP. CUSTOM SETTING`）中打开 **白色波形图（Waveform）**（4 种尺寸与位置均原生支持） | 白色波形图从原厂 5 帧（`200 ms`）跃升至最高 **30 帧（`30 ms`）**，跟手顺滑；曝光读数、外观、忙保护及 Parade / Vectorscope（`200 ms`）完全保持原厂 |
-
-- **完全不受影响的原厂功能**：**`8K (16:9)`**、**`DCI 8K (17:9)`**、**`4K HQ`**、**`4K (16:9)`**、**`DCI 4K (17:9)`**、**`FHD`**、**RGB Parade & Vectorscope (`200 ms`)**，以及**所有静态拍照模式**均保持 100% 原厂行为。
+**恢复原厂**：正常关机后拔出 Slot 2 卡（或不按组合键直接开机），相机立刻回到 100% 原厂固件。
 
 ---
 
-## 3. 安全边界与洁净室架构
+## 三、制作启动卡
 
-1. **零原厂固件分发（洁净室开源）**  
-   本仓库仅包含**源代码与纯 JSON 启动配方**，不包含任何富士 `.DAT` 官方固件、解压后的固件镜像、`ffboot.bin` / `marble_init.bin` 或预生成的 `.ram_patches.json`。所有补丁均由你在本地基于官方 `.DAT` 实时合成。
-2. **100% 纯内存启动（RAM-Only / Slot 2）**  
-   补丁通过 [`fujimod`](https://github.com/justjake/fujimod) SD-Boot v1 机制从 **SD 卡 Slot 2** 载入机身易失内存运行，绝不写入主板 NOR Flash 与 NVRAM。关机拔卡（或不按组合键普通开机）即瞬间回归 100% 原厂固件。
-3. **三层自动化安全校验**
-   - 每条生成的 AArch64 指令均经过 **Capstone** 反汇编回环校验，并强制执行 **0 条浮点 / AdvSIMD 指令**铁律。
-   - 所有原厂指令与数据表偏移（包括 Fast Waveform 的 32 字节 Section 5 启动指纹）在打补丁前都会针对 SHA-256 校验通过的官方 `.DAT` 流进行严格核对。
-   - 打包 Slot 2 启动卡时自动执行 **`ffboot.bin` 逐字节差异审计**（允许未授权变更字节数严格为 `0`）以及 **`marble_init.bin` 4 字节 CRC32 校验**。
+> **零基础推荐（不懂命令行）**：直接打开 [**`DEPLOY_PROMPT.md`**](./DEPLOY_PROMPT.md)，把提示词整段复制给 **Claude Code / Cursor / Codex / Antigravity**，AI 会用大白话一步步带你选功能、校验官方 `.DAT` 固件、构建启动卡并格式化写入，一直陪你到真机验收与 RAW 导出。
 
----
+### 洁净室准备（自备官方 `.DAT` 固件）
 
-## 4. 快速上手：本地一键构建与制作启动卡
+本仓库仅包含源码与配方，**不分发任何原厂固件二进制**。请先从富士官网下载对应固件放入本地 `firmware/` 目录（已加入 `.gitignore`）：
 
-> **如果你不熟悉终端命令**，可以直接跳到 [**`DEPLOY_PROMPT.md`**](./DEPLOY_PROMPT.md)，把提示词整段复制给 Claude Code / Cursor / Codex / Antigravity，让 AI Agent 一步步带你完成全流程。
+| 文件 | 适用范围 | 官方 SHA-256 校验值 |
+| :--- | :--- | :--- |
+| **`GFX100II_v2.50_GXUP0006.DAT`** | `v2.50` 机身所有目标必需 | `b5bba32fd98dc5f2364852d1007d1fe6c004216e601972d5760aae7f1254d6b1` |
+| **`GFX100II_v2.51_GXUP0006.DAT`** | `v2.51` 机身所有目标必需 | `cae1d15051466b1fb1467e5910269a4056aba05ad7c0c3181668bc78530cbc59` |
+| **[GFX ETERNA 55 官方固件](https://www.fujifilm-x.com/global/support/download/firmware/cameras/gfx-eterna-55/)**（`GXUP0009.DAT`） | 仅包含 **Open Gate（`full` / `r3` / `og-24p` / `all`）** 时需要；不含 Open Gate 的组合（如 `shutter-180,raw-a`）**不需要** | **v1.20**：`342af015a4dc0d301f3aa45fb6402b910b2221bf0bfe3c0192fd1801cda2f3f3`<br>**v1.10**：`d1a28cace1bafba6155dda60063ec55997bc40fae22a77fc32c98e2ee64c7193` |
 
-### 环境准备
+- 构建器按内容自动识别 ETERNA v1.20 / v1.10（两版提取的 Open Gate 参数完全一致，共存时优先 v1.20；也可用 `--eterna-dat <路径>` 指定）。
+- **ETERNA 文件仅供电脑端提取参数，切勿刷入 GFX100 II**；`--fw-version` 始终填写 GFX100 II 机身版本（`2.50` 或 `2.51`）。
 
-- **Python 3.10+**（依赖 `capstone`、`pyelftools`）
-- **`clang`**（需支持 AArch64 汇编，用于汇编 `follow.S` 与 `wave.S`；macOS：`xcode-select --install`，Linux：`sudo apt install clang`，Windows：`winget install LLVM.LLVM` 或使用 WSL2）
-- **Rust `>= 1.88`**（`cargo` / `rustc`，edition 2024 — 仅步骤 3 编译外部 `gfx100ii-sd-card` 打包器时需要）
-- 将自备的富士官方 `.DAT` 固件放入本地 `firmware/` 目录（已加入 `.gitignore`）：
-  - **`v2.50` 全系列目标必需**（`r3` / `fast-waveform` / `oversampled-4k` / `shutter-180` / `opengate-24p`）：`GFX100II_v2.50_GXUP0006.DAT`（SHA-256 `b5bba32fd98dc5f2364852d1007d1fe6c004216e601972d5760aae7f1254d6b1`）
-  - **v2.51 全系列目标必需** `GFX100II_v2.51_GXUP0006.DAT`（SHA-256 `cae1d15051466b1fb1467e5910269a4056aba05ad7c0c3181668bc78530cbc59`）
-- 两版机身构建 **`opengate-24p`、`r3` 或 `all`** 时，还需要一份 [GFX ETERNA 55 官方固件](https://www.fujifilm-x.com/global/support/download/firmware/cameras/gfx-eterna-55/)。保留文件名 `GXUP0009.DAT` 即可。独立的 `fast-waveform`、`oversampled-4k`、`shutter-180` 无需此文件。
-  - v1.20 · SHA-256 `342af015a4dc0d301f3aa45fb6402b910b2221bf0bfe3c0192fd1801cda2f3f3`
-  - v1.10 · SHA-256 `d1a28cace1bafba6155dda60063ec55997bc40fae22a77fc32c98e2ee64c7193`
+### 本地构建 4 步（支持图形勾选界面 & 命令行）
 
-构建器按文件内容识别版本。两版都在目录中时优先使用 v1.20，也可用 `--eterna-dat <路径>` 指定文件。两版提取的 9 项 Open Gate 参数完全相同。ETERNA 文件仅供电脑读取，切勿刷入 GFX100 II。`--fw-version` 始终填写机身版本（2.50 或 2.51）。
+所需工具：**Python 3.10+**、**`clang`**（支持 AArch64 汇编：macOS 运行 `xcode-select --install`，Linux 运行 `sudo apt install clang`，Windows 安装 LLVM 或用 WSL2）、**Rust `>= 1.88`**（编译外部 SD 打包器与 `fraw-tool` 时需要）。
 
-### 步骤 1：安装 Python 依赖
+#### 第 1 步：安装 Python 依赖
 
 ```bash
 python3 -m venv .venv
@@ -107,45 +124,9 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 步骤 2：本地合成补丁清单
+#### 第 2 步：编译外部 Slot 2 打包器（首次做一次即可）
 
-```bash
-# 默认：生成 v2.50 R3 四合一视频与监看套装（Open Gate 24P + 8K→4K + 180° 快门 + 30 帧波形图）
-python3 build.py --firmware-dir firmware --out-dir build
-
-# 生成独立 30 帧高刷波形图（30 ms，支持 v2.50 / v2.51，无需 ETERNA 固件）
-python3 build.py --target fast-waveform --fw-version 2.50 --firmware-dir firmware --out-dir build
-python3 build.py --target fast-waveform --fw-version 2.51 --firmware-dir firmware --out-dir build
-
-# 一次性生成 v2.50 全部独立清单 + R3 四合一
-python3 build.py --target all --fw-version 2.50 --firmware-dir firmware --out-dir build
-
-# v2.51 独立 OG 与全部五份清单，均需 ETERNA 固件
-python3 build.py --target opengate-24p --fw-version 2.51 --firmware-dir firmware --out-dir build
-python3 build.py --target all --fw-version 2.51 --firmware-dir firmware --out-dir build
-```
-
-生成的补丁清单与 SHA-256 构建回执会输出至 `./build/`（已忽略提交）：
-- `build/r3_video_quartet_v250.ram_patches.json` / `r3_video_quartet_v251.ram_patches.json` *（`908` 字 — 默认四合一单卡）*
-- `build/fast_waveform_v250.ram_patches.json` / `fast_waveform_v251.ram_patches.json` *（`45` 字 — 独立 30 ms / 最高 30 帧）*
-- `build/opengate_24p_v250.ram_patches.json` / `opengate_24p_v251.ram_patches.json`
-- `build/oversampled_4k_v250.ram_patches.json` / `oversampled_4k_v251.ram_patches.json`
-- `build/shutter_180_v250.ram_patches.json` / `shutter_180_v251.ram_patches.json`
-
-### 步骤 3：编译外部打包器并打包 Slot 2 启动卡
-
-`build.py --sd-card --packager` 通过外部独立进程调用满足以下接口的打包器：  
-`<packager> sd-boot-v1-startup <recipe.json> <GXUP0006.DAT> <out_dir> [--ram-patches <patch.json>]`（仅输出 `ffboot.bin` 与 `marble_init.bin`）。
-
-由于上游 [`justjake/fujimod`](https://github.com/justjake/fujimod)（GPL-2.0-only，未内置于本仓库）自带的 `fujimod-sd-card` 仅按内置机型 ID 查找配方，不支持直接传入外部 JSON 路径，请先在本地克隆 `justjake/fujimod` 并编译一个极简包装二进制：
-
-1. 在 `open-gfx100ii` 目录外克隆上游 `justjake/fujimod`（已验证兼容提交 `98e18fe`）：
-
-```bash
-git clone https://github.com/justjake/fujimod.git
-```
-
-2. 将下方最小包装器保存为 `fujimod/crates/recovery/src/bin/gfx100ii-sd-card.rs`：
+在 `open-gfx100ii` 目录外克隆上游 [`justjake/fujimod`](https://github.com/justjake/fujimod)（已验证兼容提交 `98e18fe`，GPL-2.0-only，未内置于本仓库），保存下方 56 行最小包装器为 `fujimod/crates/recovery/src/bin/gfx100ii-sd-card.rs`，然后编译：
 
 <details>
 <summary>展开查看 <code>fujimod/crates/recovery/src/bin/gfx100ii-sd-card.rs</code> 完整源码（56 行）</summary>
@@ -210,142 +191,186 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 </details>
 
-3. 仅编译轻量的 `fujimod-recovery` crate（Rust `>= 1.88`，macOS / Linux / Windows 通用）：
-
 ```bash
+git clone https://github.com/justjake/fujimod.git
+# 保存上方源码至 fujimod/crates/recovery/src/bin/gfx100ii-sd-card.rs
 cd fujimod
 cargo build --release -p fujimod-recovery --bin gfx100ii-sd-card
 ```
 
-编译产物位于 `fujimod/target/release/gfx100ii-sd-card`（Windows 为 `gfx100ii-sd-card.exe`）。*（如未来上游 `main` 调整 `Recipe` / `fujimod_recovery` 接口，可在 `fujimod` 中切换至已验证提交 `git checkout 98e18fe` 后重新编译。）*
+#### 第 3 步：生成启动卡文件（图形界面勾选 或 命令行一键打包）
 
-4. 回到 `open-gfx100ii` 目录打包 Slot 2 启动卡文件：
+**方式 A：启动本地桌面端模块化勾选台（推荐，直观看到空间预算并自由勾选）**
 
 ```bash
-# v2.51 默认 R3 四合一
-python3 build.py --fw-version 2.51 --firmware-dir firmware --out-dir build \
+python3 build.py --ui --port 8765 --firmware-dir firmware --out-dir build \
+  --packager ../fujimod/target/release/gfx100ii-sd-card
+```
+
+启动后在电脑浏览器打开 **`http://127.0.0.1:8765/`**，左侧选择 `v2.50` 或 `v2.51`、自由勾选任意模块（或选 presets 预设），实时查看机身字节预算条，一键生成、验真并下载专属 Slot 2 `.zip`。
+
+**方式 B：直接用命令行打包**
+
+```bash
+# 1. 默认：六合一全能套装（Open Gate + 8K→4K + 180° 快门 + 30 帧波形图 + HDMI 4:3 + RAW-A v1.0）
+python3 build.py --fw-version 2.50 --firmware-dir firmware --out-dir build \
+  --sd-card --packager ../fujimod/target/release/gfx100ii-sd-card --zip
+# （v2.51 机身把 2.50 改成 2.51 即可）
+
+# 2. 日常纯 ProRes 五合一（不含 RAW-A，适合平时只想拍纯 Open Gate ProRes / H.265、不写 .FRW 的用户）
+python3 build.py --features og-24p,oversampled-4k,shutter-180,fast-waveform,hdmi-4x3 --fw-version 2.50 --firmware-dir firmware --out-dir build \
   --sd-card --packager ../fujimod/target/release/gfx100ii-sd-card --zip
 
-# 打包 v2.50 R3 四合一单卡（4 项功能同卡生效）
-python3 build.py --firmware-dir firmware --out-dir build \
+# 3. 经典 R3 四合一（不含 RAW-A 与 HDMI 4:3）
+python3 build.py --target r3 --fw-version 2.50 --firmware-dir firmware --out-dir build \
   --sd-card --packager ../fujimod/target/release/gfx100ii-sd-card --zip
 
-# 或打包独立 30 帧高刷波形图（同时支持 v2.50 与 v2.51）
-python3 build.py --target fast-waveform --fw-version 2.50 --firmware-dir firmware --out-dir build \
+# 4. 任意自由组合（6 个模块随意挑：og-24p / oversampled-4k / shutter-180 / fast-waveform / hdmi-4x3 / raw-a）
+python3 build.py --features og-24p,shutter-180,hdmi-4x3,raw-a --fw-version 2.50 --firmware-dir firmware --out-dir build \
+  --sd-card --packager ../fujimod/target/release/gfx100ii-sd-card --zip
+
+# 5. 仅 4K RAW + 180° 快门（无需 ETERNA 55 固件）
+python3 build.py --features shutter-180,raw-a --fw-version 2.51 --firmware-dir firmware --out-dir build \
   --sd-card --packager ../fujimod/target/release/gfx100ii-sd-card --zip
 ```
 
-构建器会自动校验 `ffboot.bin` 相对原厂**仅包含已授权补丁字节（0 未授权字节）**，并核验 `marble_init.bin` 仅更新 4 字节 `CRC32`，随后在 `build/sd-card-<target>-v250/`（或 `v251`）中生成一对启动文件：
-- `ffboot.bin`
-- `marble_init.bin`
+构建器会自动校验 `ffboot.bin`（`0` 未授权差异字节）和 `marble_init.bin`（CRC32），并输出成对启动文件 `ffboot.bin` 与 `marble_init.bin`。
 
-> **严格匹配机身版本**：Slot 2 启动卡（`v2.50` vs `v2.51`）必须与相机当前原厂固件版本完全一致，且 `ffboot.bin` 与 `marble_init.bin` 必须从同一次构建目录中**成对拷贝**。
+> **严禁跨版本混用**：启动卡必须与机身固件版本严格一致（`v2.50` / `v2.51`），且 `ffboot.bin` 与 `marble_init.bin` 必须从同一次构建目录中**成对拷贝**。
 
-### 步骤 4：准备 MBR + FAT32 启动卡并写卡
+#### 第 4 步：格式化 MBR + FAT32 并拷入根目录
 
-1. 准备一张 **MBR + FAT32** 格式的 SD 卡（XP5 早期引导程序**不支持 exFAT 或 GPT**）：
-   - **`≤ 32 GB` SDHC 卡（最省心）**：直接格式化为 **MBR + FAT32**（macOS 磁盘工具选 `MS-DOS (FAT)` + `主引导记录`；Windows / Linux 格为 `FAT32`）。
-   - **`> 32 GB` SDXC 卡（64 GB / 128 GB / 256 GB+）**：出厂默认为 exFAT，划分一个 **`≤ 32 GB`（如 16 GB）的 MBR FAT32 主分区**即可（macOS：`diskutil partitionDisk ... MBR FAT32 GFXBOOT 16G Free %noformat% R`；Windows：`diskpart` 执行 `convert mbr` + `create partition primary size=16384` + `format fs=fat32 quick`；Linux：`parted` + `mkfs.vfat -F 32`）。*日后在相机内点一次「格式化」即可恢复整卡全容量。*
-2. 将 **`ffboot.bin`** 与 **`marble_init.bin`** **直接拷贝到 FAT32 分区根目录**（勿套子文件夹），核对校验和后安全弹出。
-3. 参照上方[第 2 节：实机操作与档位速查](#2-实机操作与档位速查)完成断电重装电池、插入 **Slot 2** 并按住 **后指令拨盘 + `AF-ON`** 开机即可。
+1. 相机底层引导程序**仅支持 MBR + FAT32**（不支持 exFAT 或 GPT）：
+   - **`≤ 32 GB` SDHC 卡（最省心）**：直接格式化为 **MBR + FAT32**（macOS 磁盘工具选 `MS-DOS (FAT)` + `主引导记录`）。
+   - **`> 32 GB` SDXC 卡（64 GB / 128 GB+）**：划分一个 `≤ 32 GB`（如 16 GB）的 **MBR FAT32 主分区**即可（macOS：`diskutil partitionDisk ... MBR FAT32 GFXBOOT 16G Free %noformat% R`；Windows：`diskpart` 建 MBR + 16 GB FAT32 分区）。*日后在相机内点一次「格式化」即可恢复整卡容量。*
+2. 将 **`ffboot.bin`** 与 **`marble_init.bin`** **直接拷贝到 FAT32 根目录**（勿放子文件夹），安全弹出后按[第二节](#二相机冷启动与还原)冷启动。
 
 ---
 
-## 5. 架构与 Section 4 内存共存图
+## 四、RAW 素材后期导出（`fraw-tool`）
 
-**R3 四合一（`r3_video_quartet_v250` / `r3_video_quartet_v251`）** 将全部 4 个模块零重叠地编排在 GFX100 II Section 4（`stream_00`）代码空洞中，装完后仍余 **552 B** 可用空间：
+录制完 RAW-A 素材后，把 **Slot 1 CFexpress 卡**插上电脑，使用仓库自带的零依赖 Rust 工具 [`tools/fraw-tool/`](./tools/fraw-tool/) 一键把 `G5xxxx.FRW` 转为标准 **CinemaDNG 序列 + 同步 24-bit/48 kHz BWF WAV**（无需拷贝庞大的中间 `.FRW` 文件，直接流式导出进 DaVinci Resolve 调色）：
+
+```bash
+# 首次编译（零外部 crate 依赖，数秒完成）
+cargo build --release --manifest-path tools/fraw-tool/Cargo.toml
+
+# 查看并校验卡上的 RAW 文件
+./tools/fraw-tool/target/release/fraw-tool inspect /Volumes/CFEXPRESS/G50000.FRW
+
+# 推荐：零中间盘直出 SOF3 无损压缩 CinemaDNG + 同步 WAV（100% 逐位无损，体积比 16-bit 无压缩省约 50%）
+./tools/fraw-tool/target/release/fraw-tool direct-export \
+  /Volumes/CFEXPRESS/G50000.FRW \
+  --mov /Volumes/CFEXPRESS/DCIM/101_FUJI/DSCF0001.MOV \
+  --compression sof3 \
+  --out ./export_clip01
+```
+
+- **三种导出压缩格式（`--compression`）**：
+  - **`sof3`（推荐，ISO/IEC 10918-1 Lossless JPEG 12-bit）**：100% 数学逐位无损（`MaxAbsDiff = 0`），Open Gate 24P 磁盘占用从 `raw16` 的 ~`32 GB/min` 降至 ~`14–17 GB/min`（省约一半硬盘空间），已验证 DaVinci Resolve Studio 原生零差解码。（注：macOS 访达 / 预览对单 IFD SOF3 缩略图可能不显示预览，拖入达芬奇可正常识别调色。）
+  - **`raw12`**：标准 12-bit MSB 无压缩 CinemaDNG（比 `raw16` 省 `25%` 空间）。
+  - **`raw16`（默认）**：16-bit LE 无压缩 CinemaDNG，兼容所有第三方看图器与 macOS 预览。
+- **其他常用参数**：加 `--crop-active` 裁去黑边保留有效画幅；加 `--start-frame 100 --max-frames 24` 快速试看片段；白平衡默认优先读取每帧相机真实白平衡，也支持 `--wb auto / daylight / d65 / tungsten`；如遇到 8K 样本，支持 `--pdaf-repair auto / force / off`。
+- 若拍摄中发生意外断电，运行 `fraw-tool recover` 或 `direct-export` 均可无损救回所有完整帧。
+
+---
+
+## 五、后续研究方向
+
+以下能力仍在离线研发与探索阶段，暂未开放构建（在本地勾选界面中也保留了预算模拟插槽）：
+
+- **自动对焦增强（Autofocus）**：主体识别、人物保持与抗干扰追焦研究，待实机标定达标后开放。
+- **硬件 3D LUT 与色彩工具**：机内 17³ 硬件 3D LUT 预加载路径与更多色彩监看工作流研究。
+- **下一代模块化与更大空间探索**：持续跟进下一代模块化启动加载机制（如二级按需加载）并探索机身更多可用内存空间，为未来大体积 AF / 色彩模块提供更宽裕的同卡共存空间。
+
+---
+
+## 六、开发者参考
+
+<details>
+<summary>展开查看：三层自动化安全校验机制</summary>
+
+1. **AArch64 指令与零浮点守卫**：每条生成的指令均经 **Capstone** 反汇编回环核验，强制 **0 条浮点 / AdvSIMD 指令**、0 条间接跳转（`br`/`blr`）。
+2. **官方原厂字节指纹校验**：打补丁前针对 SHA-256 校验通过的官方 `.DAT` 核对所有外部调用入口摘要与 Section 5 启动指纹（Fast Waveform 32 字节、HDMI 32 字节、RAW-A 全钩子与目标洞全零校验），版本不符自动跳过。
+3. **启动镜像逐字节审计 + Unicorn 仿真**：打包 Slot 2 启动卡时自动核验 `ffboot.bin` 未授权差异字节严格为 `0`、`marble_init.bin` 仅更新 4 字节 CRC32；安装 `unicorn` 后自动执行全启动链仿真（含正常安装、解压失败、目标洞非零与钩子篡改拦截）。
+
+</details>
+
+<details>
+<summary>展开查看：六合一 Section 4 / Section 5 内存共存图</summary>
+
+全部 6 个模块（`og-24p` + `oversampled-4k` + `shutter-180` + `fast-waveform` + `hdmi-4x3` + `raw-a`）零冲突共存于 GFX100 II `v2.50` 与 `v2.51` 单张 Slot 2 卡中：
 
 ```text
-Section 4 RX 代码空洞 [0x016F5368 .. 0x016F6000)（总计 3,224 B）
-├── 0x016F5368 .. 0x016F53F0  (136 B) : opengate-24p 4:3 取景与对焦框桩代码（2 处链式跳转至 os4k）
-├── 0x016F53F0 .. 0x016F5400  ( 16 B) : shutter-180 查表尾部（100% 原封保留 + 零散 RET 空隙）
-├── 0x016F5400 .. 0x016F5BFC (2044 B) : opengate-24p Sec5/Sec6 跳板、参数表、PDAF 与 S1 防跳变桩（1 处链调用）
-├── 0x016F5C00 .. 0x016F5D38  (312 B) : oversampled-4k 叶子应用器（末尾 1 处尾跳至 fast-waveform）、11 条 Sec5 表项与 4 处桩
-├── 0x016F5D38 .. 0x016F5F00  (456 B) : 空闲未占用空洞
-├── 0x016F5F00 .. 0x016F5FA0  (160 B) : fast-waveform 尾链安装器（cbnz w19 + 32 字节 Sec5 指纹守卫 + 5 指令 30 ms 限幅）
-└── 0x016F5FA0 .. 0x016F6000  ( 96 B) : 空闲未占用空洞（R3 共剩余 552 B）
+Section 4 RX 代码空洞 [0x016F5368 .. 0x016F6000)（3,224 B）
+├── 0x016F5368 .. 0x016F53F0  (136 B) : og-24p 4:3 取景与对焦框桩
+├── 0x016F53F0 .. 0x016F5400  ( 16 B) : shutter-180 查表尾部（+ 零散 RET 空隙）
+├── 0x016F5400 .. 0x016F5BFC (2044 B) : og-24p Sec5/Sec6 跳板、参数表、PDAF 与 S1 防跳变桩
+├── 0x016F5C00 .. 0x016F5D38  (312 B) : oversampled-4k 应用器、11 条 Sec5 表项与 4 处桩
+├── 0x016F5D38 .. 0x016F5F00  (456 B) : raw-a 368 B LZSS 解压安装器（不含 RAW 时为 328 B 独立 HDMI 4:3）
+├── 0x016F5F00 .. 0x016F5FA0  (160 B) : fast-waveform 30 ms 尾链安装器
+└── 0x016F5FA0 .. 0x016F6000  ( 96 B) : raw-a / hdmi-4x3 钩子校验元数据表
 
-Section 4 RW 尾部 [0x01DF5FFC .. 0x01DF6000)（4 B）
-└── 0x01DF5FFC                (  4 B) : shutter-180 易失内存运行时关联字（原厂镜像初始为 0）
+Section 4 非代码段尾（3,112 B）+ RW 状态尾字（4 B）
+├── 0x01CABC70 / 0x01D02CE0 / 0x01DF5A80 : raw-a (+ hdmi-4x3) 2-bit LZSS 压缩载荷（3,052–3,168 B）
+└── 0x01DF5FFC .. 0x01DF6000  (  4 B)    : shutter-180 易失内存跨菜单状态字
+
+Section 5 运行区（解压后写入）
+├── 0x02D12680 .. 0x02D12E00 (1,920 B) : RAW-A v1.0 运行期状态与异步写队列（尾端保留 64 B 哨兵）
+├── 0x02D13060 .. 0x02D13FA0 (3,904 B) : RAW-A v1.0 (3,736 B) + HDMI 4:3 运行选择器 (168 B)
+└── 0x0355CC70 / 0x0355D330  (4,192 B) : CAVE_C / CAVE_A 100% 留白，预留给未来 AF 模块
 ```
 
-**启动执行链（`v2.50`: `0x015D71FC` / `v2.51`: `0x015D7204`）**：
-1. 原厂 `load_section5`（`v2.50`: `0x0158F288` / `v2.51`: `0x0158F290`）解包 Section 5，返回值保存于 `w19`。
-2. `opengate-24p` 写入 168 个 Section 5 补丁字并调用 `os4k_apply`（`0x016F5C00`），后者写入 `oversampled-4k` 的 11 个 Section 5 字。
-3. `os4k_apply` 尾跳（`0x016F5C28: b #0x16f5f00`）进入 `fast-waveform`，依次校验 `w19 == 0` 及 `0x034DC9A0..0x034DC9C0` 处精确 **32 字节原厂波形图指纹**，匹配后仅在 `0x034DC9AC` 写入单条分支（`b #0x16f5f60`）、完成 D/I-Cache 同步（`dc cvac; dsb ish; ic ivau; dsb ish; ic ialluis; dsb ish; isb`），并以原封不动的 `w0 = w19` 返回 `0x016F5438`。
-4. `shutter-180` 在 Section 4 内 100% 原封不动独立工作（`189` 字，易失状态位于 `0x01DF5FFC`）。
+</details>
 
----
-
-## 6. 仓库自检与单元测试
-
-提交或推送前，请运行自动化版权/合规审计门禁与单元测试：
-
-```bash
-# 1. 自动化版权 / 二进制 / 隐私 / 语法审计（必须为 0 项问题）
-python3 scripts/release_audit.py
-
-# 2. 离线单元测试（AArch64 编码器、0-FP 守卫、Fast Waveform 汇编、Method-4 LZSS、审计门禁）
-python3 -m unittest discover -s tests -v
-
-# 3. 可选：使用本地官方 .DAT 固件目录执行端到端完整构建测试
-# 安装 Unicorn 后可回放模式切换，完整验证需要两版 GFX 和 ETERNA 固件。
-GFX_FIRMWARE_DIR=./firmware python3 -m unittest discover -s tests -v
-```
-
----
-
-## 7. 目录结构
+<details>
+<summary>展开查看：仓库目录结构与自检 / 单元测试命令</summary>
 
 ```text
 open-gfx100ii/
-├── build.py                         # 一键本地补丁合成与 Slot 2 SD 卡打包 CLI
-├── README.md                        # 中文默认说明文档（本文件）
-├── README.en.md                     # 英文说明文档（English documentation）
-├── ACHIEVEMENTS.md                  # 四合一实测成果与详细规格专题
-├── DEPLOY_PROMPT.md                 # AI Agent 一键陪跑部署提示词（零命令行）
+├── build.py                         # 一键构建、模块化 --features 定制与 --ui 桌面勾选台入口
+├── README.md / README.en.md         # 中英文主说明文档
+├── DEPLOY_PROMPT.md                 # AI Agent 零基础陪跑部署提示词
+├── ACHIEVEMENTS.md                  # 实测成果与详细技术规格
+├── CHANGELOG.md                     # 版本更新日志
 ├── LICENSE                          # GNU General Public License v3.0
 ├── requirements.txt                 # Python 依赖
-├── docs/
-│   └── assets/                      # README 中英文矢量示意图（纯 SVG，零二进制）
-├── recipes/
-│   └── gfx100ii_v250_slot2.json     # 洁净室 Slot 2 纯内存启动配方（仅含元数据与哈希）
+├── docs/assets/                     # 中英文 SVG 矢量示意图
+├── recipes/gfx100ii_v250_slot2.json # 洁净室 Slot 2 启动配方（仅元数据与哈希）
 ├── src/
-│   ├── aarch64.py                   # 纯 Python AArch64 编码器、Capstone 校验、0-FP/SIMD 守卫
-│   ├── firmware_dat.py              # 纯 Python XP5 .DAT 校验与 Method-4 LZSS 解包器
-│   ├── video_layout.py              # 双版本加载、取景与对焦框地址
-│   ├── opengate_24p.py              # 洁净室 Open Gate 3840×2880（23.98P/24.00P）构建器
-│   ├── oversampled_4k.py            # 洁净室 8K 1×1 → 4K 30P RZL2 超采构建器（v2.50 / v2.51）
-│   ├── shutter_180/
-│   │   ├── follow.S                 # 跨菜单重载安全 189 字 AArch64 180° 快门跟随汇编
-│   │   └── builder.py               # 洁净室 shutter-180 构建与校验器（v2.50 / v2.51）
-│   ├── fast_waveform/
-│   │   ├── wave.S                   # 30 ms（最高 30 帧）白色波形图限幅汇编（支持独立与 R3 尾链）
-│   │   └── builder.py               # 洁净室 fast-waveform 构建与 32 字节指纹校验器（v2.50 / v2.51）
-│   └── bundle_r3.py                 # R3 四合一合并器、双版本配方派生与 SD 逐字节审计器
-├── scripts/
-│   └── release_audit.py             # 推送前版权、二进制、隐私与语法自动审计脚本
-└── tests/
-    ├── test_release_package.py      # 离线单元测试与可选端到端构建测试
-    └── test_video_modes.py          # 双版本 ARM64 Unicorn 仿真回放测试（v2.50 / v2.51）
+│   ├── aarch64.py / firmware_dat.py / video_layout.py
+│   ├── opengate_24p.py              # Open Gate 4:3 构建器
+│   ├── oversampled_4k.py            # 8K 超采 4K 构建器
+│   ├── shutter_180/                 # 180° 快门跟随（含 1/60 修复）
+│   ├── fast_waveform/               # 30 帧高刷白色波形图
+│   ├── hdmi_monitor/                # Open Gate HDMI 4:3 居中监看
+│   ├── raw_a/                       # RAW-A v1.0 内录构建器 + 洁净室编译器 + 2-bit LZSS
+│   ├── customizer/                  # 6 模块全组合引擎 + 本地桌面端侧边栏勾选 UI
+│   └── bundle_r3.py                 # R3 四合一合并器与 SD 逐字节审计器
+├── tools/fraw-tool/                 # 零依赖 Rust CLI：.FRW 直出 CinemaDNG（含 SOF3 无损压缩）+ 同步 BWF WAV
+├── scripts/release_audit.py         # 推送前版权、二进制、隐私与语法审计门禁
+└── tests/                           # 离线单元测试与双版本 Unicorn 仿真回放测试
 ```
 
+```bash
+# 1. 版权 / 二进制 / 隐私 / 语法审计（必须 0 问题）
+python3 scripts/release_audit.py
+
+# 2. 离线单元测试
+python3 -m unittest discover -s tests -v
+
+# 3. 结合本地官方 .DAT 固件做端到端完整构建与 Unicorn 回放测试
+GFX_FIRMWARE_DIR=./firmware python3 -m unittest discover -s tests -v
+```
+
+</details>
+
 ---
 
-## 8. 后续路线规划
+## 七、法律声明与开源协议
 
-两版均支持 R3 四合一和四个独立模块。后续计划如下。
-
-- **对焦增强**：实机验证通过后的主体识别与追焦改进模块（与现有视频模块同卡共存）
-- **色彩与监看工具**：硬件 3D LUT 及更多示波器 / 监看工作流增强
-- **下一代模块化启动**：持续跟进上游 `fujimod` SD Boot V2 对 XP5 / GFX100 II 的支持，探索按需热选补丁模块
-
----
-
-## 9. 法律声明与开源协议
-
-- **非官方独立研究项目**：本项目为独立、非商业的开源技术研究项目，与富士胶片株式会社（FUJIFILM Corporation）无任何隶属、授权、背书或赞助关系（This independent open-source project is **not affiliated** with, endorsed by, authorized by, or sponsored by FUJIFILM Corporation）。
-- **商标声明（Trademarks）**："FUJIFILM"、"GFX"、"GFX100 II"、"GFX ETERNA" 与 "Premista" 为 FUJIFILM Corporation 及其关联公司的注册商标或商标；"Apple" 与 "ProRes" 为 Apple Inc. 的商标（registered trademarks or **trademark** property of their respective owners），本仓库仅作技术互操作性描述引用。
-- **零版权固件承诺**：本仓库不托管也不分发任何受版权保护的原厂固件二进制、从专有镜像提取的二进制差分或相机内存转储；用户需自行从富士官网获取官方固件以在本地运行补丁合成。
-- **免责声明（No Warranty）**：本软件按“现状”（"AS IS"）提供，不附带任何明示或暗示的担保（without **warranty** of any kind）。即便采用纯内存（**RAM-only**）Slot 2 启动，修改相机运行时行为仍存在固有风险；在任何重要拍摄前，请务必自行核对固件版本、电池电量并充分实拍测试。
-- **开源协议**：本项目采用 **GNU General Public License v3.0 (GPL-3.0)** 许可协议——详见 [`LICENSE`](./LICENSE)。[`fujimod`](https://github.com/justjake/fujimod)（GPL-2.0）等独立上游工具未打包在本仓库内，继续遵循其各自开源协议。
+- **非官方独立研究项目**：本项目为独立、非商业开源研究，与富士胶片株式会社（FUJIFILM Corporation）无任何隶属、授权、背书或赞助关系（This independent open-source project is **not affiliated** with, endorsed by, authorized by, or sponsored by FUJIFILM Corporation）。
+- **商标声明（Trademarks）**："FUJIFILM"、"GFX"、"GFX100 II"、"GFX ETERNA" 与 "Premista" 为 FUJIFILM Corporation 及其关联公司的注册商标或商标；"Apple" 与 "ProRes" 为 Apple Inc. 的商标（registered trademarks or **trademark** property of their respective owners），仅作技术互操作性描述引用。
+- **零版权固件承诺**：本仓库不托管也不分发任何受版权保护的原厂固件二进制、固件差分或内存转储；所有补丁均由用户基于自备官方固件在本地实时合成。
+- **免责声明（No Warranty）**：本软件按“现状”（"AS IS"）提供，不附带任何明示或暗示的担保（without **warranty** of any kind）。即便采用纯内存（**RAM-only**）Slot 2 启动，修改相机运行时行为仍存在风险；正式拍摄前请务必核对固件版本与电量并充分实测。
+- **开源协议**：采用 **GNU General Public License v3.0 (GPL-3.0)** 许可协议（详见 [`LICENSE`](./LICENSE)）。[`fujimod`](https://github.com/justjake/fujimod)（GPL-2.0）等独立上游工具未打包在本仓库内，遵循其各自协议。

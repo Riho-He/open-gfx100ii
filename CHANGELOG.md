@@ -1,5 +1,36 @@
 # 更新日志 · Changelog
 
+## v0.3.0 · 2026-12-18 · RAW-A v1.0 无压缩内录、Open Gate HDMI 4:3 与模块化定制打包器
+
+### 中文
+
+- **机内 12-bit 无压缩 Bayer RAW 内录（`raw-a` · RAW-A v1.0 日常版）**：
+  - 无需外接 Atomos 录机，直接将传感器去马赛克前的 12-bit 无压缩 Bayer RAW 持续写入 Slot 1 CFexpress Type B 卡，同期原厂 `.MOV`（含 24-bit/48 kHz 音频）与 LCD/EVF 实时监看完好。
+  - 支持 **Open Gate 4:3 `3840×2880`（23.98P / 24.00P）** 与 **4K 16:9（23.98 / 24 / 25 / 29.97P）**；自动安全跳过 8K/5.8K。
+  - 已修复防覆盖与长录上限：开机自动探测续编 `G50000.FRW .. G59999.FRW`、不限时长与段数、卡满/出错安全收尾；逐帧写入实时相机白平衡、ISO、快门、光圈、帧率与同步时间戳。
+  - 随仓库内置零依赖 Rust 后期工具 [`tools/fraw-tool/`](./tools/fraw-tool/)：内置标定好的 GFX100 II 双光源色彩矩阵，支持 `direct-export` 零中间盘直接从 CFexpress 卡导出 CinemaDNG + 同步 BWF WAV 进达芬奇调色，并支持 **`--compression sof3`（ISO/IEC 10918-1 Lossless JPEG 逐位无损压缩，磁盘体积省约 50%）**、`raw12` 与 `raw16` 三种格式及 `--pdaf-repair`。
+- **Open Gate HDMI 4:3 居中监看（`hdmi-4x3`）**：
+  - Open Gate 23.98/24P 外接普通 HDMI 监视器/录机时保持标准 16:9 信号、4:3 画面居中撑满高度、左右等宽黑边（FHD `1440×1080` +240 px，UHD `2880×2160` +480 px），不拉伸、不裁切。
+- **模块化自由勾选打包器（命令行 `--features` + 本地桌面端网页界面 `--ui`）**：
+  - 现有 6 个模块（`og-24p`、`oversampled-4k`、`shutter-180`、`fast-waveform`、`hdmi-4x3`、`raw-a`）全部零冲突共存于单张 Slot 2 卡（默认 `--target full` 六合一全能套装），并支持自由勾选全部 **63 种非空组合**（双版本 `v2.50 / v2.51` 共 126 组合全通过 Unicorn 引导链仿真验真）。
+  - 经典 **R3 四合一（`--target r3`）** 及各单功能目标保持 100% 向后兼容。
+- **文档与 AI 陪跑部署提示词全面重写**：按单个功能结构重写中英文 `README`，并同步升级 `DEPLOY_PROMPT.md`。
+
+### English
+
+- **Internal 12-bit Uncompressed Bayer RAW Recording (`raw-a` · RAW-A v1.0 Daily-Ready)**:
+  - Records true pre-demosaic 12-bit Bayer RAW directly to Slot 1 CFexpress Type B while keeping stock `.MOV` (24-bit/48 kHz PCM audio) and live LCD/EVF monitoring active.
+  - Supports **Open Gate 4:3 `3840×2880` (23.98P / 24.00P)** and **4K 16:9 (23.98 / 24 / 25 / 29.97P)**; safely auto-skips 8K / 5.8K.
+  - Includes power-cycle-safe anti-overwrite numbering (`G50000.FRW .. G59999.FRW`), uncapped duration/clips, graceful card-full handling, per-frame live WB/ISO/shutter/aperture/FPS metadata, and zero-dependency Rust converter [`tools/fraw-tool/`](./tools/fraw-tool/) (`direct-export` to color-calibrated CinemaDNG + synced BWF WAV for DaVinci Resolve, with bit-exact **`--compression sof3` Lossless JPEG ~50% smaller**, `raw12`, `raw16`, and `--pdaf-repair`).
+- **Open Gate HDMI 4:3 Centered Monitoring (`hdmi-4x3`)**:
+  - Preserves true 4:3 aspect on standard 16:9 HDMI monitors/recorders during Open Gate 23.98/24P (FHD `1440×1080` +240 px bars, UHD `2880×2160` +480 px bars) with HDMI RAW OFF.
+- **Modular Customizer (`--features` CLI + `--ui` Local Desktop Web UI)**:
+  - All 6 modules coexist cleanly on a single Slot 2 SD card (`--target full` default 6-in-1), with arbitrary selection across all **63 non-empty subsets × v2.50/v2.51 (126/126 Unicorn-verified)** and live Section-4/BSS budget meters.
+  - Classic `--target r3` (4-in-1) and standalone module targets remain 100% backward compatible.
+- **Rewritten Docs & Guided AI Deployment Prompt**: Cleaner feature-by-feature `README.md` / `README.en.md` and updated `DEPLOY_PROMPT.md`.
+
+---
+
 ## [v0.2.2](https://github.com/Riho-He/open-gfx100ii/releases/tag/v0.2.2) · 2026-12-16 · 180° Shutter Fix & R3 Update
 
 ### 中文
