@@ -251,6 +251,18 @@ python3 build.py --features shutter-180,raw-a --fw-version 2.51 --firmware-dir f
 
 录制完 RAW-A 素材后，把 **Slot 1 CFexpress 卡**插上电脑，使用仓库自带的零依赖 Rust 工具 [`tools/fraw-tool/`](./tools/fraw-tool/) 一键把 `G5xxxx.FRW` 转为标准 **CinemaDNG 序列 + 同步 24-bit/48 kHz BWF WAV**（无需拷贝庞大的中间 `.FRW` 文件，直接流式导出进 DaVinci Resolve 调色）：
 
+**方式 A：启动本地桌面端一键批量转码台（推荐，免记命令、自动配对音频与实时预览）**
+
+```bash
+# 仅需 Python 3.10+ 标准库；未编译 fraw-tool 时可在界面左下角点击「一键编译」
+python3 tools/fraw-tool/gui.py --open
+# 或：python3 build.py --raw-ui
+```
+
+启动后自动打开 **`http://127.0.0.1:8766/`**：左侧自动发现已插上的 CFexpress 卡，一键扫描卡内全部 `.FRW` 素材并自动配对同期 `.MOV` 音频与时码、支持逐段帧画面预览、断电残尾一键抢救、实时目标盘空间预算条与进度条，默认勾选 **SOF3 无损压缩** 一键批量导出。
+
+**方式 B：命令行直接导出**
+
 ```bash
 # 首次编译（零外部 crate 依赖，数秒完成）
 cargo build --release --manifest-path tools/fraw-tool/Cargo.toml
@@ -347,7 +359,7 @@ open-gfx100ii/
 │   ├── raw_a/                       # RAW-A v1.0 内录构建器 + 洁净室编译器 + 2-bit LZSS
 │   ├── customizer/                  # 6 模块全组合引擎 + 本地桌面端侧边栏勾选 UI
 │   └── bundle_r3.py                 # R3 四合一合并器与 SD 逐字节审计器
-├── tools/fraw-tool/                 # 零依赖 Rust CLI：.FRW 直出 CinemaDNG（含 SOF3 无损压缩）+ 同步 BWF WAV
+├── tools/fraw-tool/                 # 零依赖 Rust CLI + 本地桌面批量转码 GUI（SOF3 无损 CinemaDNG + BWF WAV）
 ├── scripts/release_audit.py         # 推送前版权、二进制、隐私与语法审计门禁
 └── tests/                           # 离线单元测试与双版本 Unicorn 仿真回放测试
 ```

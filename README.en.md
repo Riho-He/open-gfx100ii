@@ -242,7 +242,19 @@ python3 build.py --features shutter-180,raw-a --fw-version 2.51 --firmware-dir f
 
 ## 4. RAW Post-Production (`fraw-tool`)
 
-Compile the zero-dependency Rust converter in [`tools/fraw-tool/`](./tools/fraw-tool/) to stream `.FRW` files directly from your Slot 1 CFexpress card into color-calibrated **CinemaDNG + synced 24-bit/48 kHz BWF WAV** for DaVinci Resolve (0 bytes of intermediate disk copy):
+Use the zero-dependency Rust converter in [`tools/fraw-tool/`](./tools/fraw-tool/) to stream `.FRW` files directly from your Slot 1 CFexpress card into color-calibrated **CinemaDNG + synced 24-bit/48 kHz BWF WAV** for DaVinci Resolve (0 bytes of intermediate disk copy):
+
+**Option A: Local Desktop Batch Transcode GUI (Recommended — Auto-Pair Audio, Frame Preview & Progress)**
+
+```bash
+# Pure Python 3.10+ stdlib; includes a one-click "Compile fraw-tool" button if not built yet
+python3 tools/fraw-tool/gui.py --open
+# or: python3 build.py --raw-ui
+```
+
+Opens **`http://127.0.0.1:8766/`** in your desktop browser: auto-detects mounted CFexpress cards, scans all `.FRW` clips, auto-pairs companion `.MOV` audio/timecode, renders live sRGB frame previews, checks free disk headroom, recovers truncated power-loss clips, and batch-exports with **SOF3 lossless compression** (~50% smaller, bit-exact).
+
+**Option B: Direct CLI**
 
 ```bash
 cargo build --release --manifest-path tools/fraw-tool/Cargo.toml

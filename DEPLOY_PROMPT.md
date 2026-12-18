@@ -245,8 +245,12 @@ cargo build --release --manifest-path tools/fraw-tool/Cargo.toml
 - **RAW-A v1.0 无压缩内录（`raw-a`）**：
   - 在 Open Gate 或 4K 模式下直接按录影键录一段 5 秒短片并停止；
   - 把 **Slot 1 CFexpress 卡**插回电脑，确认根目录已自动生成 **`G50000.FRW`**（再次开机续录会自动顺延为 `G50001.FRW`，不覆盖旧片），`DCIM/101_FUJI/` 内有同期原厂 `.MOV` 与 `O50000.BIN`；
-  - 由你直接帮用户运行一次 `fraw-tool direct-export`（默认推荐加 `--compression sof3` 无损压缩省一半硬盘，也支持省略该参数输出 `raw16` 无压缩供 macOS 访达直接预览），导出成 CinemaDNG 序列 + 同步 24-bit/48 kHz WAV，告知用户拖进 DaVinci Resolve 即可直接调色：
+  - 由你直接帮用户运行一次 `fraw-tool direct-export`（默认推荐加 `--compression sof3` 无损压缩省一半硬盘，也支持省略该参数输出 `raw16` 无压缩供 macOS 访达直接预览），或直接启动本地桌面端批量转码台 `python3 tools/fraw-tool/gui.py --open` 让用户在浏览器里可视化预览画面、自动配对音频并一键批量导出 CinemaDNG 序列 + 同步 24-bit/48 kHz WAV，告知用户拖进 DaVinci Resolve 即可直接调色：
     ```bash
+    # 方式 A：图形批量转码台（推荐日常使用）
+    python3 tools/fraw-tool/gui.py --open
+
+    # 方式 B：命令行单段导出
     ./tools/fraw-tool/target/release/fraw-tool direct-export \
       "<CFEXPRESS>/G50000.FRW" --mov "<CFEXPRESS>/DCIM/101_FUJI/<对应MOV>.MOV" \
       --compression sof3 --out ./raw_test_export

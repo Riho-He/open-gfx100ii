@@ -111,6 +111,18 @@ def run_build(args: argparse.Namespace) -> dict:
         )
         return {"ui": True}
 
+    if args.raw_ui:
+        import importlib.util
+
+        gui_py = ROOT / "tools" / "fraw-tool" / "gui.py"
+        spec = importlib.util.spec_from_file_location("fraw_tool_gui", gui_py)
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"Failed to load {gui_py}")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod.run_gui_server(port=args.port if args.port != 8765 else 8766, open_browser=True)
+        return {"raw_ui": True}
+
     fw_ver: str = args.fw_version
     fw_key = f"gfx100ii-{fw_ver}"
     tag = "v" + fw_ver.replace(".", "")
@@ -386,7 +398,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--budget", action="store_true", help="Calculate Section-4/Section-5/BSS byte budget and exit.")
     p.add_argument("--compact-raw-bss", action="store_true", help="Simulate compact 960 B RAW-A log buffer in --budget.")
     p.add_argument("--ui", action="store_true", help="Launch the local desktop sidebar customizer web UI.")
-    p.add_argument("--port", type=int, default=8765, help="Local HTTP port for --ui (default: 8765).")
+    p.add_argument("--raw-ui", action="store_true", help="Launch the local desktop fraw-tool batch CinemaDNG transcode GUI.")
+    p.add_argument("--port", type=int, default=8765, help="Local HTTP port for --ui / --raw-ui (default: 8765 / 8766).")
     return p
 
 

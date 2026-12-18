@@ -48,7 +48,7 @@
 - **硬件链路**：挂接 `align_raw_slot`、`raw_dma_submit`、`raw_frame_cb`（100% ISR 安全无阻塞入队）、`recmvfDmacCopy` 与 `recmvf_post_close` 五处节点；每帧通过原厂同步 DMAC 将 12-bit packed `aRAW` 数据搬入动态借用的 `aAvStrm` 大环（52 帧 Open Gate / 68 帧 4K 缓冲），再由 `TSK_FS` 异步 1–4 帧合并零空隙写入 Slot 1 CFexpress Type B，停录时完整排空并归还原厂池上限。
 - **实机验证基线**：在真实 GFX100 II 机身上完成 4K 16:9 62 秒（`19.91 GB`）与全画幅 4:3 Open Gate `3840×2880` 23.98P 60 秒（`25.38 GB` 单文件）连续无压缩内录，**全程 0 丢帧、0 PDAF 污染、0 热降速**，活跃 RAW 写速达 `602.6 MB/s`，峰值环深仅 `4/52（7.7%）`，8/8 组 1 kHz 蜂鸣-闪白音画同步残差 `< 15 ms`，60 秒实拍秒表误差 `-2 ms`。
 - **v1.0 日常实用化升级**：增加开机只读探测防覆盖续编（`G50000.FRW .. G59999.FRW`）、解除 1,500 帧/4 段上限、卡满/写入报错安全停录不死机、每帧 128 字节尾部内嵌 `RM6E` 实时相机白平衡/ISO/快门/光圈/帧率/同步时间戳 + `RA5F` CRC32 提交尾。
-- **零依赖 Rust 后期工具（`tools/fraw-tool`）**：内置经官方 Adobe Standard DCP 与实机 `.RAF` 交叉标定的 GFX100 II 双光源色彩矩阵（StdA + D65），支持 `inspect / verify / recover / preview / export-cdng / direct-export`；新增纯 Rust 零依赖 **ISO/IEC 10918-1 Lossless JPEG（`--compression sof3`）** 与 12-bit 无压缩（`raw12`），`MaxAbsDiff = 0` 逐位无损且可将 Open Gate CinemaDNG 体积较 16-bit 无压缩缩减约 `48%–54%`（~`32 GB/min → ~14–17 GB/min`），同时保留直接从 USB-C CFexpress 卡流式输出 + 24-bit/48 kHz BWF WAV 零中间盘开销。
+- **零依赖 Rust 后期工具与桌面批量转码台（`tools/fraw-tool`）**：内置经官方 Adobe Standard DCP 与实机 `.RAF` 交叉标定的 GFX100 II 双光源色彩矩阵（StdA + D65），支持 `inspect / verify / recover / preview / export-cdng / direct-export`；新增纯 Rust 零依赖 **ISO/IEC 10918-1 Lossless JPEG（`--compression sof3`）** 与 12-bit 无压缩（`raw12`），`MaxAbsDiff = 0` 逐位无损且可将 Open Gate CinemaDNG 体积较 16-bit 无压缩缩减约 `48%–54%`（~`32 GB/min → ~14–17 GB/min`），并配套零依赖本地桌面端批量转码 GUI（`python3 tools/fraw-tool/gui.py --open` / `python3 build.py --raw-ui`），支持 CFexpress 自动发现、`.MOV` 音频自动配对、帧画面实时预览、空间预估与断电抢救。
 
 ---
 
