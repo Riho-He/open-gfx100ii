@@ -114,6 +114,9 @@ class TestVideoModes(unittest.TestCase):
         self.assertEqual(len(writes), 168 + 11 * bundle + wave)
         for addr, val, label in writes:
             self.assertEqual(read(addr), (val,), label)
+        # Verify timing_row[113] TROW_AUX0/1/2 match stock GFX row 79 (HTS=494/496 FreqMode=4 / AUX2=408)
+        for aux_base in (0x041912E0, 0x04191508, 0x04191730):
+            self.assertEqual(read(aux_base + 113 * 4), read(aux_base + 79 * 4))
         self.assertEqual(read(0x068F6E6C), (0x52800000,))
         for addr in (0x069F60DC, 0x069F7118):
             self.assertEqual(read(addr, "<HH"), (3840, 2880))

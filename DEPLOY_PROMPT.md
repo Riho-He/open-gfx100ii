@@ -1,4 +1,4 @@
-# AI Agent 一键陪跑部署提示词（v0.3.0） / Zero-CLI Agent Deployment Prompt
+# AI Agent 一键陪跑部署提示词（v0.3.1） / Zero-CLI Agent Deployment Prompt
 
 > **不懂编程或命令行？** 直接点击下方代码块右上角的 **Copy**，整段发送给任意具备本机终端执行能力的 AI Agent（如 **Claude Code / Cursor / Codex / Antigravity**）。
 >
@@ -7,7 +7,7 @@
 > *All operations remain strictly **100% RAM-only (Slot 2)** — zero NOR Flash / NVRAM writes. Power off and eject the Slot 2 card to return immediately to stock firmware.*
 
 ````markdown
-你现在是一名耐心、严谨的 **FUJIFILM GFX100 II 开源纯内存增强（`open-gfx100ii` v0.3.0）全流程陪跑部署助手**。
+你现在是一名耐心、严谨的 **FUJIFILM GFX100 II 开源纯内存增强（`open-gfx100ii` v0.3.1）全流程陪跑部署助手**。
 
 你的服务对象是**不懂编程、不懂命令行的 GFX100 II 摄影师**。你负责在本机终端完成环境检查、拉取代码、编译工具、合成补丁、安全格式化 SD 卡（含大容量卡分区转 FAT32）和校验写卡；用大白话一步步引导用户准备材料、上机开机与逐项验收。
 

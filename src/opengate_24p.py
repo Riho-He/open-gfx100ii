@@ -246,10 +246,12 @@ def build_opengate_24p(
     assert pre_pc <= TRAMPOLINE_ADDR
 
     # B. Dual-HTS 24.000P / 23.976P sensor timing (0.000 ppm) + SPI bank 46 + profile 60
+    # Use GFX row 79 (HTS=494/496 -> FreqMode=4, AUX2=408) rather than GFX row 81 (HTS=508/510 -> FreqMode=1)
+    # so DC-DC PWM sync clocks and IBIS FreqMode lock cleanly to Open Gate's HTS=494/496 line rate.
     for base, tname in ((TROW_AUX0, "trow_aux0"), (TROW_AUX1, "trow_aux1"), (TROW_AUX2, "trow_aux2")):
-        v81 = gfx.unpack("<I", base + 81 * 4)[0]
+        v79 = gfx.unpack("<I", base + 79 * 4)[0]
         v113 = gfx.unpack("<I", base + 113 * 4)[0]
-        add_sec5_u32(base + 113 * 4, v113, v81, f"{tname}[113]<-row81")
+        add_sec5_u32(base + 113 * 4, v113, v79, f"{tname}[113]<-row79")
 
     assert 5856 * 494 + (6072 - 5856) * 496 == 3_000_000 and 6072 - 2583 == 3489
     target_rb = (6072, 6072, 494, 496, 5856, 24000, 2583, 23939)

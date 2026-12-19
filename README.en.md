@@ -2,7 +2,7 @@
 
 [简体中文](./README.md) | **English** | [Changelog](./CHANGELOG.md) | [AI Guided Setup Prompt (CN)](./DEPLOY_PROMPT.md) | [Specs & Benchmarks](./ACHIEVEMENTS.md)
 
-**Open-source Slot 2 RAM-only video, uncompressed internal Bayer RAW, and monitoring suite for the FUJIFILM GFX100 II (v0.3.0).**
+**Open-source Slot 2 RAM-only video, uncompressed internal Bayer RAW, and monitoring suite for the FUJIFILM GFX100 II (v0.3.1).**
 
 - **Supported Firmware**: GFX100 II **`v2.50`** and **`v2.51`** (all modules build for both versions)
 - **100% Reversible**: Runs purely in volatile RAM from SD Slot 2 — **zero writes to NOR Flash or NVRAM**. Power off and remove the card (or boot normally) to return immediately to stock firmware.

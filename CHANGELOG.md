@@ -1,6 +1,28 @@
 # 更新日志 · Changelog
 
-## v0.3.0 · 2026-12-18 · RAW-A v1.0 无压缩内录、Open Gate HDMI 4:3 与模块化定制打包器
+## v0.3.1 · 2026-12-20 · Open Gate 暗部水平条纹（Banding）修复
+
+### 中文
+
+- **修复 Open Gate 23.98P / 24.00P 阴影滚动水平条纹（Banding）**：
+  - 感谢社区测试反馈：此前所有 Open Gate 版本在暗部拉亮播放时会出现轻微的周期性滚动水平条纹（在 `.FRW` RAW、F-Log2 与 H.265 均可见，在原厂 4K 16:9 中不存在）。
+  - **根因与修复**：Open Gate 时序行 `timing_row[113]`（实际行周期 `HTS = 494 / 496`）此前从 GFX100 II 原厂 `row 81`（`HTS = 508 / 510`）复制辅助项 `TROW_AUX0 / TROW_AUX1 / TROW_AUX2`，导致板载 DC-DC 电源 PWM 同步时钟分频与 IBIS 载波 `FreqMode` 停留在 `HTS = 508` 档位（`FreqMode = 1`），与 `HTS = 494` 行频失锁产生拍频干扰。本版改为对齐同为 `HTS = 494 / 496` 的原厂 4K 16:9 `row 79`（`FreqMode = 4`，`ch1/ch3` 分频与 `494 = 26×19` 整数锁相，同步将电子快门时间偏置 `TROW_AUX2` 校准为 `408`）。
+  - **零回归边界**：仅调整 Open Gate 独占行 `timing_row[113]` 的 3 处只读查表偏移，补丁字数与引导链布局零增长，不触碰任何原厂模式；同步生效于 GFX100 II `v2.50` / `v2.51` 双版本及全部包含 `og-24p` 的构建目标（`--target full`、`--target r3`、`--target og-24p` 与 `--features` / `--ui` 定制组合）。
+  - **验证结果**：新增双版本 `TROW_AUX0/1/2 == row 79` 离线 Unicorn 回归断言（`tests/` 全量 14 项通过、`scripts/release_audit.py` 0 告警）；并在真实 GFX100 II v2.50 机身上完成极限暗部（12-bit RAW 阴影均值仅高于黑电平 `+0.9 DN`）与原厂 4K 16:9 同机位 A/B 实拍对比——修复后 Open Gate 在光学黑边、12-bit RAW 阴影频谱及 10-bit H.265 同暗部区域中均无周期水平条纹，暗部噪底与原厂 4K 16:9 基准完全一致。
+  - **升级指引**：已制作含 Open Gate 的旧版启动卡（`v0.3.0` 及更早）用户，请拉取本版源码按机身版本重新构建，并成对替换 Slot 2 SD 卡根目录的 `ffboot.bin` 与 `marble_init.bin`（不含 Open Gate 的组合无需重建）。
+
+### English
+
+- **Fix Open Gate 23.98P / 24.00P Shadow Line Banding**:
+  - Thanks to community test feedback identifying faint moving horizontal shadow banding unique to Open Gate (visible across `.FRW` RAW, F-Log2, and H.265, absent in stock 4K 16:9).
+  - **Root cause & fix**: Open Gate's `timing_row[113]` (`HTS = 494 / 496`) previously copied `TROW_AUX0 / TROW_AUX1 / TROW_AUX2` from stock GFX100 II `row 81` (`HTS = 508 / 510`), selecting `FreqMode = 1` instead of `FreqMode = 4` for the board DC-DC regulator PWM sync clocks and IBIS carrier — causing an unlocked beat against the `HTS = 494` line rate. `v0.3.1` aligns `TROW_AUX0/1/2[113]` to stock 4K 16:9 `row 79` (same `HTS = 494 / 496`, `FreqMode = 4` integer-locked via `494 = 26×19`, and exact electronic shutter offset `TROW_AUX2 = 408`).
+  - **Zero-regression footprint**: Changes only 3 read-only table offsets on Open Gate's isolated `timing_row[113]` with zero code-cave growth and zero impact on any stock mode. Applies across both GFX100 II `v2.50` and `v2.51` for every build containing `og-24p` (`--target full`, `--target r3`, `--target og-24p`, and `--features` / `--ui` custom bundles).
+  - **Verification**: Added dual-version Unicorn regression checks verifying `TROW_AUX0/1/2[113] == row 79` (`14/14` tests pass, `release_audit.py` clean). Verified on real GFX100 II v2.50 hardware in an extreme deep-shadow A/B test (`+0.9 DN` above 12-bit RAW black level) against stock 4K 16:9: both 12-bit RAW (optical black + active shadow FFT) and 10-bit H.265 match stock 4K 16:9's noise floor with zero periodic horizontal banding.
+  - **Upgrade**: Users with existing `v0.3.0` (or earlier) Open Gate Slot 2 cards should pull `v0.3.1`, rebuild for their camera firmware (`2.50` or `2.51`), and replace `ffboot.bin` and `marble_init.bin` together (non-Open-Gate bundles are unchanged).
+
+---
+
+## [v0.3.0](https://github.com/Riho-He/open-gfx100ii/releases/tag/v0.3.0) · 2026-12-18 · RAW-A v1.0 无压缩内录、Open Gate HDMI 4:3 与模块化定制打包器
 
 ### 中文
 

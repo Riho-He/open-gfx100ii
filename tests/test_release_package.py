@@ -211,8 +211,8 @@ class TestOptionalEndToEndBuild(unittest.TestCase):
             )
 
             self.check_video_targets(receipt_250, (
-                "a3f9525cbe9442ef1ebd96dc5f6ba2996addadcd8a9e1aa74ee12aec759e9dfa",
-                "62d2736d60c9040c725cfbd357ecc423ee6b39bee627806a747a2bfebda729e7",
+                "a389293506612a1951f0d3130f5238b76f8711fad3399741b82daaa3867b3589",
+                "5b0094604de3bc58f7174ffbd2518d9bf9d1b89f4352f8e55ab15f1a77c3c90e",
             ))
 
             # Also verify `--features` modular customizer without ETERNA (4K RAW + 180° Shutter)
@@ -258,8 +258,8 @@ class TestOptionalEndToEndBuild(unittest.TestCase):
                     "ec6170dd75b9bc3e853d18190f34e92e2a37f0473f90924c3174aadbb1ea8441",
                 )
                 self.check_video_targets(receipt_251, (
-                    "df2d3e3a64c187980833c77ea7bd9c7c49061e67dd36a8098174c47bc0ead887",
-                    "ddb4281f0afcfacf6e98d440f22111093d646997721fc92dd229fc58d937fcfa",
+                    "27d1b09d610b9532dbf61faaafba70790dfab749cb91cb3e5e26f6904409ff80",
+                    "9a3a753166d1fcd465edbd5e31210b25c5e01eeecf382077e69c2fbf45643644",
                 ))
 
     def check_video_targets(self, receipt, digests):

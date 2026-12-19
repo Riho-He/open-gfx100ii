@@ -2,7 +2,7 @@
 
 **简体中文** | [English](./README.en.md) | [更新日志](./CHANGELOG.md) | [AI 一键部署指引](./DEPLOY_PROMPT.md) | [详细规格与实测](./ACHIEVEMENTS.md)
 
-**FUJIFILM GFX100 II 纯内存（Slot 2 RAM-Only）开源视频、RAW 内录与监看增强套装（v0.3.0）。**
+**FUJIFILM GFX100 II 纯内存（Slot 2 RAM-Only）开源视频、RAW 内录与监看增强套装（v0.3.1）。**
 
 - **支持固件**：GFX100 II **`v2.50`** 与 **`v2.51`**（所有模块均支持双版本构建）
 - **完全无损**：100% 运行在易失内存，**绝不写入 NOR Flash 或 NVRAM**；关机拔卡（或普通开机）即瞬间恢复 100% 原厂固件
