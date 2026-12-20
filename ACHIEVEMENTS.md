@@ -1,7 +1,8 @@
-# open-gfx100ii — 详细技术规格与实测成果（v0.3.1） / Verified Achievements & Specs
+# open-gfx100ii — 详细技术规格与实测成果（v0.3.2） / Verified Achievements & Specs
 
-> **v0.3.1 现已提供六大核心能力 + 模块化自由组合打包器**，全面支持 **GFX100 II `v2.50` 与 `v2.51`**（含 Open Gate 暗部水平条纹修复）：
-> Open Gate 24P · 8K 超采 4K · 180° 快门跟随（含 1/60 修复）· 30 帧白色波形图 · Open Gate HDMI 4:3 居中监看 · RAW-A v1.0 12-bit 无压缩 Bayer RAW 内录（配零依赖 Rust `fraw-tool` 直出 CinemaDNG + 同步音频）。
+> **v0.3.2** 支持 GFX100 II `v2.50` 与 `v2.51`。下文实测数据来自先前版本。本次 Open Gate 四项校正与全示波器提速已完成离线验证，待实拍复测。[更新日志](./CHANGELOG.md)
+>
+> Open Gate 24P · 8K 超采 4K · 180° 快门跟随（含 1/60 修复）· 30 帧全示波器提速 · Open Gate HDMI 4:3 居中监看 · RAW-A v1.0 12-bit 无压缩 Bayer RAW 内录（配零依赖 Rust `fraw-tool` 直出 CinemaDNG + 同步音频）。
 >
 > All six modules coexist cleanly on a single Slot 2 RAM-only SD card across both GFX100 II v2.50 and v2.51 — zero NOR Flash / NVRAM writes.
 
@@ -9,12 +10,12 @@
 
 ## 一览：原厂对比与核心突破
 
-| 能力 | 原厂 GFX100 II | `open-gfx100ii` v0.3.1 | 关键技术要点 |
+| 能力 | 原厂 GFX100 II | `open-gfx100ii` v0.3.2 | 关键技术要点 |
 | :--- | :--- | :--- | :--- |
 | **真 4:3 Open Gate** (`og-24p`) | 无（仅 35mm 4.8K 3:2 裁切） | **真 4:3 `3840×2880`（`23.98P / 24.00P`）**<br>满幅 `1.00×` 中画幅（`43.3×32.5 mm ≈ 1,407 mm²`，全画幅 3:2 的 `1.63×`） | 双 HTS `0.000 ppm`、DC-DC PWM / IBIS `FreqMode` 锁相（零暗部条纹）、全相位对焦（PDAF）、半按快门/`AF-ON` 零视角跳变、机内原生回放、ProRes 全支持 |
 | **真 8K 超采 4K** (`oversampled-4k`) | 4K 30P 跳行读出，锐度与摩尔纹受限 | **真 8K `1×1` 硬件超采 4K（`23.98–29.97P`）**<br>APS-H 画幅（`28.9×16.2 mm ≈ 469 mm²`，GFX `1.52×` / 等效 35mm `1.25×`） | 原厂 `SPI 12`（`7680×4320` 全像素）→ XP5 硬件 **RZL2** 精确 `2.000×` 整数超采 → `3840×2160`（H.265 4:2:2 10-bit & ProRes） |
 | **180° 快门跟随** (`shutter-180`) | 切帧率快门不联动 | **全自动 180° 跟随 + 拨盘自由微调** | 覆盖 `23.98/24/25/29.97/50/59.94P`；修复 `1/60` 粗步进吸回；易失内存状态字跨菜单不回退，零 NVRAM 写入 |
-| **30 帧白色波形图** (`fast-waveform`) | 固定 `200 ms`（约 5 帧） | **最高 30 帧（`30 ms`，原厂 6 倍）** | 仅限幅白色 Waveform 间隔；保留原厂 4 布局、17 项硬件计算参数、忙保护及 Parade/Vectorscope；32 字节指纹防错版 |
+| **30 帧全示波器提速** (`fast-waveform`) | 四类示波器均固定 `200 ms`（约 5 帧） | **最高 30 帧（`30 ms`，原厂 6 倍）** | 在 `0x034DC9B0` 汇合点统一限幅 Waveform / 白色 Parade / RGB Parade / Vectorscope；重编码 `adrp x0, #0x5b25000`；保留 OFF 旁路、4 布局、硬件参数、忙保护与 32 字节防错版指纹（波形已实机通过，Parade/矢量仪 E2 已验待实机） |
 | **Open Gate HDMI 4:3 居中监看** (`hdmi-4x3`) | 普通 16:9 HDMI 监看 Open Gate 会横向拉伸 | **16:9 信号内 4:3 等比例居中 + 等宽黑边** | FHD 输出 `1440×1080`（±240 px 黑边），UHD 输出 `2880×2160`（±480 px 黑边）；不改编码流、LCD/EVF 或 HDMI RAW |
 | **机内 12-bit 无压缩 Bayer RAW 内录** (`raw-a`) | 无机内无压缩 RAW（需外接 Atomos 录机） | **Slot 1 CFexpress Type B 持续无压缩 12-bit RAW12 内录 + 同期 `.MOV` 音频与实时监看** | Open Gate `3840×2880`（`423 MB/s`，60 秒 `25.38 GB` 实机零丢帧，活跃写速 `602 MB/s`）+ 4K（`321–402 MB/s`，62 秒实机零丢帧）；防覆盖续编 `G50000..G59999`；逐帧 `RM6E` 实时白平衡/ISO/快门/光圈；内置零依赖 Rust `fraw-tool` 零中间盘直出色彩标定 CinemaDNG（含 **`--compression sof3` 无损压缩省约 50% 体积**）+ 24-bit/48 kHz BWF WAV |
 | **模块化自由定制** (`--features` / `--ui`) | 固定单包 | **六合一单卡共存 + 63 种自由组合 × 双固件（126/126 Unicorn 验真）** | 2-bit LZSS 动态规划压缩将 RAW-A + HDMI 运行载荷压缩至 Section 4 非代码段尾；支持命令行 `--features` 与本地桌面端勾选台 `--ui`，实时显示 Section-4 / BSS 字节预算条 |
@@ -36,9 +37,9 @@
 - 自动联动 `23.98/24P→1/48`、`25P→1/50`、`29.97P→1/60`、`50P→1/100`、`59.94P→1/120`。
 - 修复从 `1/60` 向两边拧拨盘被原厂粗步进吸回的问题；通过 Section 4 RW 尾部 4 字节易失状态字（`0x01DF5FFC`）实现跨菜单不回滚、零 NVRAM 写入。
 
-### 4. 30 帧高刷白色波形图（Fast Waveform · `30 ms`）
-- 仅在白色 Waveform 读取 16 位间隔后执行 5 指令 `min(原厂值, 30 ms)` 限幅（0 函数调用、0 浮点/SIMD），在 30/60 Hz 下达 30 fps（原厂 6 倍）。
-- 完整保留 4 布局、17 项计算参数、忙保护与 Parade/Vectorscope（`200 ms`），启动时校验 32 字节版本指纹。
+### 4. 30 帧全示波器提速（Fast Waveform / All-Scopes · `30 ms`）
+- 在 Waveform（`mode=1`）、白色 Parade（`mode=2`）、RGB Parade（`mode=3`）与 Vectorscope（`mode=4`）读取 16 位间隔后的唯一汇合点 `0x034DC9B0` 执行 5 指令 `min(w1, 30 ms)` 限幅并按 Cave PC 重编码 `adrp x0, #0x5b25000`（0 函数调用、0 栈写入、0 浮点/SIMD），在 30/60 Hz 下达 30 fps（原厂 6 倍）。
+- 完整保留 OFF / 非法模式原厂旁路、4 种布局、原厂硬件提交参数、忙保护与资源失败重试，启动时校验含版本相关 `bl` 的 32 字节指纹（白色波形已实机通过，Parade / Vectorscope 已完成双版本 Unicorn E2 验真待实机验收）。
 
 ### 5. Open Gate HDMI 4:3 居中监看（`hdmi-4x3`）
 - 在 `MOVDC` 目标窗选择点（`0x034CC930`）检查显示通道 2、Movie 模式、`35mm 4.8K 3:2`、`23.98/24P`、HDMI RAW 关闭、逐行时序与 FHD/UHD 输出类型，仅在全部命中时切换为独立 4:3 居中窗口（FHD `1440×1080` +240 px，UHD `2880×2160` +480 px）。

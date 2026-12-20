@@ -1,13 +1,15 @@
-"""Clean-room builder for GFX100 II Fast Waveform (30 ms / up to 30 fps; v2.50 & v2.51).
+"""Clean-room builder for GFX100 II All-Scopes 30 fps Boost (30 ms / up to 30 fps; v2.50 & v2.51).
 
-Clamps the stock white Waveform refresh interval from `200 ms` (~5 fps) down to `30 ms`
-(up to 30 fps at 30/60 Hz input events, 24 fps at 24 Hz input events) by installing a
-single Section 5 branch at `0x034DC9AC` after verifying a 32-byte version-specific
-instruction fingerprint at boot.
+Clamps the stock refresh interval from `200 ms` (~5 fps) down to `30 ms` (up to 30 fps at
+30/60 Hz input events, 24 fps at 24 Hz input events) for ALL four active scope modes —
+white Waveform (`mode=1`), White Parade (`mode=2`), RGB Parade (`mode=3`), and Vectorscope
+(`mode=4`) — by installing a single Section 5 branch at their unique convergence point
+`0x034DC9B0` after verifying a 32-byte version-specific instruction fingerprint at boot.
 
-Preserves 100% of stock Waveform calculation parameters, all 4 layouts/sizes/positions,
-native Fujifilm menu controls, busy-flag non-reentrancy protection, resource-failure retry,
-timer wraparound handling, OFF bypass, and stock `200 ms` intervals for Parade & Vectorscope.
+Preserves 100% of stock calculation parameters, all 4 layouts/sizes/positions, native Fujifilm
+menu controls, busy-flag non-reentrancy protection, resource-failure retry, timer wraparound
+handling, and OFF (`mode=0`) / invalid-mode bypass, while re-encoding `adrp x0, #0x5b25000`
+relative to the Section 4 cave PC.
 
 Standalone Slot 2 module: hooks the Section 5 boot call (`0x015D71FC` on v2.50 /
 `0x015D7204` on v2.51) and places its 176-byte cave at `[0x016F5F00, 0x016F5FB0)`.
@@ -31,6 +33,7 @@ from ..aarch64 import (
     SEC4_RX_HI,
     SEC4_RX_LO,
     disasm_block,
+    enc_adrp,
     enc_b,
     enc_bl,
     find_range_overlaps,
@@ -47,12 +50,14 @@ SUPPORTED_WAVE_MS = (30, 60)
 # Section 4 cave placement (176 bytes inside the all-zero RX tail [0x016F5F00, 0x016F6000))
 CAVE_ADDR = CAVE_END - 0x100  # 0x016F5F00
 
-# Section 5 white Waveform interval-clamp anchor (identical VA in v2.50 & v2.51)
-WAVE_SITE_ADDR = 0x034DC9AC
-WAVE_FINGERPRINT_START = WAVE_SITE_ADDR - 12  # 0x034DC9A0 (32 bytes)
-WAVE_CONTINUE_ADDR = WAVE_SITE_ADDR + 4       # 0x034DC9B0
+# Section 5 all-scopes convergence anchor (identical VA in v2.50 & v2.51)
+WAVE_FINGERPRINT_START = 0x034DC9A0           # 32-byte version-specific fingerprint [0x034DC9A0..0x034DC9C0)
+WAVE_SITE_ADDR = 0x034DC9B0                   # Unique convergence point (stock `adrp x0, #0x5b25000`)
+WAVE_CONTINUE_ADDR = WAVE_SITE_ADDR + 4       # 0x034DC9B4 (`ldr w2, [x0, #0x71c]`)
+LAST_TICK_PAGE_ADDR = 0x05B25000              # Page restored by cave-relocated ADRP
 
-# ELF relocation types for AArch64 B / BL
+# ELF relocation types for AArch64 ADRP / B / BL
+R_AARCH64_ADR_PREL_PG_HI21 = 275
 R_AARCH64_JUMP26 = 282
 R_AARCH64_CALL26 = 283
 
@@ -140,7 +145,14 @@ def assemble_wave_s(
     _require(syms["expected"] + 32 == len(code), "unexpected fingerprint table size")
     _require(struct.unpack_from("<I", code, syms["site_base"])[0] == WAVE_FINGERPRINT_START, "site_base mismatch")
 
-    targets = {"wave_continue": (R_AARCH64_JUMP26, enc_b, WAVE_CONTINUE_ADDR)}
+    targets = {
+        "wave_continue": (R_AARCH64_JUMP26, enc_b, WAVE_CONTINUE_ADDR),
+        "last_tick_page": (
+            R_AARCH64_ADR_PREL_PG_HI21,
+            lambda pc, page: enc_adrp(pc, 0, page),
+            LAST_TICK_PAGE_ADDR,
+        ),
+    }
     if not tail_install:
         targets["load_section5"] = (R_AARCH64_CALL26, enc_bl, layout.load_section5_addr)
 
@@ -155,6 +167,9 @@ def assemble_wave_s(
             rel["r_info_type"] == want_type and rel["r_addend"] == 0 and off < syms["code_end"],
             f"unexpected relocation for {sym_name} @ +{off:#x}",
         )
+        if want_type == R_AARCH64_ADR_PREL_PG_HI21:
+            orig_word = struct.unpack_from("<I", code, off)[0]
+            _require((orig_word & 0x9F00001F) == 0x90000000, f"ADRP target register is not x0 @ +{off:#x}")
         struct.pack_into("<I", code, off, encoder(CAVE_ADDR + off, target_va))
     _require(not targets, f"unresolved external targets: {sorted(targets)}")
 
@@ -174,10 +189,10 @@ def assemble_wave_s(
     limit_ops = disasm_block(limit_va, bytes(code[syms["wave_limit"] : syms["code_end"]]))
     hex_ms = f"#{wave_ms:#x}" if wave_ms >= 10 else f"#{wave_ms}"
     _require(
-        limit_ops[limit_va] == "and w1, w0, #0xffff"
-        and limit_ops[limit_va + 4] == f"cmp w1, {hex_ms}"
-        and limit_ops[limit_va + 8].startswith("b.ls ")
-        and limit_ops[limit_va + 12] == f"mov w1, {hex_ms}"
+        limit_ops[limit_va] == f"cmp w1, {hex_ms}"
+        and limit_ops[limit_va + 4].startswith("b.ls ")
+        and limit_ops[limit_va + 8] == f"mov w1, {hex_ms}"
+        and limit_ops[limit_va + 12] == f"adrp x0, #{LAST_TICK_PAGE_ADDR:#x}"
         and limit_ops[limit_va + 16] == f"b #{WAVE_CONTINUE_ADDR:#x}",
         f"unexpected wave_limit disassembly: {limit_ops}",
     )
@@ -185,12 +200,12 @@ def assemble_wave_s(
 
 
 def _verify_stock_anchors(gfx: FirmwareImage, layout: FastWaveformLayout) -> Tuple[bytes, int]:
-    """Verify stock Section 5 Waveform fingerprint, Section 4 boot call, and RX MMU mapping."""
+    """Verify stock Section 5 scope fingerprint, Section 4 boot call, and RX MMU mapping."""
     original = gfx.read(WAVE_FINGERPRINT_START, 32)
     want_words = (
         0x540002C1,
         0x529079C0,
-        enc_bl(WAVE_SITE_ADDR - 4, layout.config_reader16_addr),
+        enc_bl(WAVE_FINGERPRINT_START + 8, layout.config_reader16_addr),
         0x12003C01,
         0xB0013240,
         0xB9471C02,
@@ -253,6 +268,7 @@ def build_fast_waveform(
     meta = {
         "version": version,
         "wave_ms": wave_ms,
+        "all_scopes": True,
         "nominal_max_fps": 30 if wave_ms == 30 else 15,
         "words": len(words),
         "boot_hook_va": hex(layout.boot_call_addr),
@@ -261,6 +277,7 @@ def build_fast_waveform(
         "wave_limit_va": hex(limit_va),
         "sec5_site_va": hex(WAVE_SITE_ADDR),
         "sec5_branch_word": hex(branch_word),
+        "adrp_target_page": hex(LAST_TICK_PAGE_ADDR),
         "standalone": True,
     }
     return words, meta
@@ -302,6 +319,7 @@ def build_fast_waveform_tail(
     meta = {
         "version": version,
         "wave_ms": wave_ms,
+        "all_scopes": True,
         "nominal_max_fps": 30 if wave_ms == 30 else 15,
         "words": len(words),
         "cave_start": hex(CAVE_ADDR),
@@ -309,6 +327,7 @@ def build_fast_waveform_tail(
         "wave_limit_va": hex(limit_va),
         "sec5_site_va": hex(WAVE_SITE_ADDR),
         "sec5_branch_word": hex(branch_word),
+        "adrp_target_page": hex(LAST_TICK_PAGE_ADDR),
         "standalone": False,
     }
     return words, meta

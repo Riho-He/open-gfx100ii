@@ -10,7 +10,7 @@ for GFX100 II v2.50 and v2.51:
 Coexistence architecture inside Section 4 RX cave `[0x016F5368, 0x016F6000)` (3,224 B total):
   - `[0x016F5368 .. 0x016F53F0)`: `opengate-24p` pre-cave (2 chain links to `oversampled-4k` AF stubs)
   - `[0x016F53F0 .. 0x016F5400)`: `shutter-180` tail (100% verbatim; volatile state at `0x01DF5FFC`)
-  - `[0x016F5400 .. 0x016F5BFC)`: `opengate-24p` trampoline + sec5/sec6 tables + PDAF/FOV (1 chain link at `0x016F5434`)
+  - `[0x016F5400 .. 0x016F5BFC)`: `opengate-24p` trampoline + sec5/sec6 tables + CCD 348 GF, OB, ISP and DPC + PDAF/FOV (1 chain link at `0x016F5434`)
   - `[0x016F5C00 .. 0x016F5D38)`: `oversampled-4k` leaf apply helper + 11 sec5 pairs + 4 stubs (312 B)
   - `[0x016F5F00 .. 0x016F5FA0)`: waveform installer (160 B, 552 B free across both gaps)
 """
@@ -73,13 +73,13 @@ def _assemble_video_base(
 ) -> Tuple[List[dict], List[Tuple[int, int, str]], dict]:
     """Prepare Open Gate, oversampling and shutter words for the waveform chain."""
     layout = video_layout(gfx, version)
-    og_words, _og_sec5, _og_meta = build_opengate_24p(gfx, et, version=version)
+    og_words, og_sec5, _og_meta = build_opengate_24p(gfx, et, version=version)
     os4k_words, _os4k_sec5, _os4k_meta = os4k.build_oversampled_4k(gfx, version=version)
     sh_words, _sh_meta = build_shutter_180(gfx, version=version)
 
     word_map: Dict[int, Tuple[int, int, str]] = {}
 
-    # 1. Start with opengate-24p (571 words)
+    # 1. Start with opengate-24p
     for w in og_words:
         a, o, n = int(w["address"]), int(w["old"]), int(w["new"])
         assert gfx.unpack("<I", a)[0] == o, f"og-24p stock mismatch @ {a:#x}"
@@ -227,11 +227,8 @@ def _assemble_video_base(
     ]
     assert len(os4k_sec5_pairs) == os4k_sec5_count
 
-    og_sec5_addrs = set()
-    t = 0x016F5450
-    while t in word_map:
-        og_sec5_addrs.add(word_map[t][1])
-        t += 8
+    og_sec5_addrs = {addr for addr, _, _ in og_sec5}
+    assert FW_WAVE_SITE_ADDR not in og_sec5_addrs, f"sec5 overlap @ {FW_WAVE_SITE_ADDR:#x}"
     for addr, _val, desc in os4k_sec5_pairs:
         assert addr not in og_sec5_addrs, f"sec5 overlap with og-24p @ {addr:#x} ({desc})"
 
@@ -247,7 +244,7 @@ def _assemble_video_base(
         cur += 8
     assert cur + 8 == tbl_end and gfx.unpack("<2I", cur) == (0, 0)
 
-    # 5. Apply the ONLY 3 surgical chain links into og-24p (568/571 words stay bit-identical)
+    # 5. Replace exactly three chain links in og-24p.
     old_ic_o, old_ic_n, _ = word_map[OG_TRAMPOLINE_IC_SITE]
     assert old_ic_o == 0 and disasm_one(OG_TRAMPOLINE_IC_SITE, old_ic_n) == "ic ialluis"
     word_map[OG_TRAMPOLINE_IC_SITE] = (0, enc_bl(OG_TRAMPOLINE_IC_SITE, s_apply), "chain.trampoline_to_os4k")
@@ -307,7 +304,7 @@ def build_r3_video_quartet(
     """Synthesize the merged R3 4-in-1 Video Quartet manifest.
 
     Chains `os4k_apply`'s final `ret` (`0x016F5C28`) via a single tail-branch `b #0x16f5f00` into
-    `fast-waveform`'s 40-word tail installer at `[0x016F5F00, 0x016F5FA0)`. Keeps 867/868 words of
+    `fast-waveform`'s 40-word tail installer at `[0x016F5F00, 0x016F5FA0)`. Keeps all other words of
     the base unchanged, preserves `w19` (`load_section5` return status) and the 32-byte Section 5
     Waveform fingerprint guard, and leaves 552 B of Section 4 cave RAM free.
     """
@@ -320,10 +317,6 @@ def build_r3_video_quartet(
 
     # Verify zero Section 5 overlap between the base (`og-24p` + `os4k`) and `fast-waveform`
     sec5_addrs = {addr for addr, _val, _desc in os4k_sec5_pairs}
-    t = 0x016F5450
-    while t in word_map:
-        sec5_addrs.add(word_map[t][1])
-        t += 8
     assert FW_WAVE_SITE_ADDR not in sec5_addrs, f"sec5 overlap @ {FW_WAVE_SITE_ADDR:#x}"
 
     # Verify the single surgical tail-branch chain at `os4k_apply` epilogue (`0x016F5C28`)
@@ -340,7 +333,7 @@ def build_r3_video_quartet(
         assert o == 0 and gfx.unpack("<I", a)[0] == 0, f"non-zero cave @ {a:#x}"
         word_map[a] = (o, n)
 
-    # Non-regression guard: 867/868 base words MUST stay bit-identical
+    # Only the return site may change.
     base_ref = {int(w["address"]): int(w["new"]) for w in base_words}
     changed_base = {a for a, n in base_ref.items() if word_map[a][1] != n}
     assert changed_base == {OS4K_APPLY_RET_SITE}, f"unexpected base mutation: {[hex(a) for a in changed_base]}"

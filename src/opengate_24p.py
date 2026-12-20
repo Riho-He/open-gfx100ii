@@ -23,8 +23,7 @@ from .aarch64 import (
     SEC5_INIT_HI,
     SEC5_INIT_LO,
     TRAMPOLINE_ADDR,
-    TRAMPOLINE_TABLE,
-    build_trampoline_words,
+    build_compact_trampoline_words,
     disasm_one,
     enc_add_x_reg,
     enc_adr,
@@ -55,6 +54,11 @@ DIM_HEIGHT_TABLE = 0x01C7A778
 CODEC_TABLE = 0x01C7E638
 
 # GFX100 II v2.50/v2.51 Section 5 tables
+DPC_TABLE_START = 0x037A66E0  # PDAF T2, then imaging T1 pointer/count/offset tables
+DPC_TABLE_END = 0x037A9070
+OG_SEC5_TERMINATOR = 0x016F58B8
+OB_Y_LOAD = 0x03303790
+OB_Y_DELTA = 414
 CCD_SENSOR_MODE_TBL = 0x03843070
 PROF_T1A = 0x03855D50
 PROF_T1B = 0x03856650
@@ -340,14 +344,190 @@ def build_opengate_24p(
     add_sec5_insn(0x03302338, "mov w0, #0xf", enc_movz_w(0, 0xE), "mov w0, #0xe", "prof60.col6_prof1a_to_row14")
     patch_sec5_bytes(GFX_ISP_GEOM_TABLE + 15 * 12, reference.geometry, "prof60.col6_geom_row15<-et15")
 
-    # C. Reserve Section 5 trampoline table space (including 14 hook slots emitted below)
-    extra_sec5_hooks = 9 + 3 + 1 + 1
-    total_sec5_writes = len(sec5_map) + extra_sec5_hooks
-    sec5_tbl_end = TRAMPOLINE_TABLE + total_sec5_writes * 8 + 8
+    # F02. Each full-load copy is reached only after its own valid bit.
+    # The caller saved LR, X9/X10 are dead, and the next flags are produced
+    # locally. Point X9 at the temporary (u16 x, u16 y) on that caller's
+    # stack. The displaced LDRH supplies X, the next stock LDRH still reads Y.
+    isp_stub = 0x016F5940
+    select = isp_stub + 20
+    for i, (site, off, dest) in enumerate((
+        (0x03076970, 0x3A, 0), (0x03076A2C, 0x3E, 4), (0x03076854, 0x2A, 4),
+    )):
+        entry = isp_stub + i * 8
+        ops = [(0x910003E9 | (off << 10), f"add x9, sp, #{off:#x}")]
+        if entry + 4 != select:
+            ops.append((enc_b(entry + 4, select), f"b #{select:#x}"))
+        emit_cave_insns(entry, ops, "ccd348.isp.full")
+        add_sec5_insn(site, f"ldrh w0, [sp, #{off:#x}]", enc_bl(site, entry),
+                      f"bl #{entry:#x}", f"ccd348.isp.full[{i}]")
+        for j, expected in enumerate((
+            "strh w0, [x19]" if not dest else "strh w0, [x19, #4]",
+            f"ldrh w0, [sp, #{off + 2:#x}]",
+            f"strh w0, [x19, #{dest + 2}]",
+        ), 1):
+            pc = site + 4 * j
+            if disasm_one(pc, gfx.unpack("<I", pc)[0]) != expected:
+                raise ValueError(f"Unexpected ISP center copy at {pc:#x}")
 
-    # D. Section 6 in-camera playback mini-trampoline (3840x2880 4:3)
-    sec6_tramp_addr = (sec5_tbl_end + 7) & ~7
-    sec6_tbl_addr = sec6_tramp_addr + 20 * 4
+    # The mode code is shared. Use the same live CCD as 0x03315E7C.
+    def ccd_guard(pc, miss):
+        return [
+            (enc_adrp(pc, 10, 0x05873000), "adrp x10, #0x5873000"),
+            (enc_ldr_w_uimm(10, 10, 0x938), "ldr w10, [x10, #0x938]"),
+            (enc_cmp_w_imm(10, 348), "cmp w10, #0x15c"),
+            (enc_bcond(pc + 12, miss, 1), f"b.ne #{miss:#x}"),
+        ]
+
+    single = emit_cave_insns(select, [
+        *ccd_guard(select, select + 32),
+        (enc_movz_w(0, 1943), "mov w0, #0x797"),
+        (enc_movz_w(10, 1486), "mov w10, #0x5ce"),
+        (0x7900052A, "strh w10, [x9, #2]"),
+        (0xD65F03C0, "ret"),
+        (0x79400120, "ldrh w0, [x9]"),
+        (0xD65F03C0, "ret"),
+    ], "ccd348.isp.full.select")
+
+    # Only the three center getters used by 0x033156D8. Preserve calibration
+    # reads, the original packed return on a miss, and all downstream shifts.
+    pack = "orr w0, w20, w1, lsl #16"
+    isp_end = emit_cave_insns(single, [
+        (0x2A014280, pack),
+        *ccd_guard(single + 4, single + 28),
+        (enc_movz_w(0, 1943), "mov w0, #0x797"),
+        (0x72A0B9C0, "movk w0, #0x5ce, lsl #16"),
+        (0xD65F03C0, "ret"),
+    ], "ccd348.isp.single")
+    for i, site in enumerate((0x03082BC0, 0x03082C44, 0x03082CD4)):
+        for j, expected in enumerate(("ldp x19, x20, [sp, #0x10]", "ldp x29, x30, [sp], #0x20", "ret"), 1):
+            pc = site + 4 * j
+            if disasm_one(pc, gfx.unpack("<I", pc)[0]) != expected:
+                raise ValueError(f"Unexpected ISP center epilogue at {pc:#x}")
+        add_sec5_insn(site, pack, enc_bl(site, single), f"bl #{single:#x}", f"ccd348.isp.single[{i}]")
+
+    # F10. Ten window callers pass their own CCD and a temporary rectangle.
+    # Correct Y before the Y+height check and either origin subtraction.
+    # LR is stacked, W1 stays live, and the next CMP replaces NZCV.
+    for pc, expected in (
+        (0x03303738, "stp x29, x30, [sp, #-0x60]!"),
+        (0x0330374C, "mov w22, w0"),
+        (0x03303750, "mov x19, x1"),
+        (0x0330378C, "ldr w1, [sp, #0x58]"),
+        (0x03303794, "ldr w2, [x19, #8]"),
+        (0x03303798, "add w0, w0, w2"),
+        (0x0330379C, "cmp w1, w0"),
+    ):
+        if disasm_one(pc, gfx.unpack("<I", pc)[0]) != expected:
+            raise ValueError(f"Unexpected OB window convention at {pc:#x}")
+    # Both receiver origins must move by the same amount from stock row 70.
+    old_receiver = gfx.unpack("<20H", PROF_T2 + 26 * 40)
+    og_receiver = struct.unpack("<20H", reference.t2)
+    if any(og_receiver[k] - old_receiver[k] != OB_Y_DELTA for k in (3, 7)):
+        raise ValueError("Unexpected Open Gate OB receiver origin")
+    ob_stub = OG_SEC5_TERMINATOR + 8
+    ob_end = emit_cave_insns(ob_stub, [
+        (enc_ldr_w_uimm(0, 19, 4), "ldr w0, [x19, #4]"),
+        (enc_cmp_w_imm(22, 348), "cmp w22, #0x15c"),
+        (enc_bcond(ob_stub + 8, ob_stub + 20, 1), f"b.ne #{ob_stub + 20:#x}"),
+        (0x11000000 | (OB_Y_DELTA << 10), f"add w0, w0, #{OB_Y_DELTA:#x}"),
+        (enc_str_w_uimm(0, 19, 4), "str w0, [x19, #4]"),
+        (0xD65F03C0, "ret"),
+    ], "ccd348.ob_y")
+    assert ob_end <= isp_stub
+    add_sec5_insn(OB_Y_LOAD, "ldr w0, [x19, #4]", enc_bl(OB_Y_LOAD, ob_stub),
+                  f"bl #{ob_stub:#x}", "ccd348.ob_y")
+
+    # F03. Both entries resolve to the same live 0x032F9B48 invocation.
+    # Its CCD argument is saved at SP+0x9C. The radial path nests two 0x70
+    # frames, saving the outer LR at 0x70+0x18. Normalize 0x032F9D48 to
+    # 0x032F9CE4 before inspecting the outer frame. Calibration/precompute
+    # callers must fall through to the stock prologue, even with CCD 348 live.
+    shift = 8 if version == "2.51" else 0
+    getter = 0x0157DBB8 + shift
+    radial = 0x0157DCFC + shift
+    for pc, size, digest in (
+        (0x032F9B48, 0x444, ("7279a48749763cb2d3dc524710237567164798efc9a40f1269bce129e00300e0" if shift else
+                             "a2f909cc8d9199b65825959f68004759e67098adde0b73bd905361d1263ea72e")),
+        (getter, 0x3E0, "06110606fb50bcb33c877c7bd632394b4e6a1c71d1a37cec8dd8fda5439b79f0"),
+        (0x0158E1C8 + shift, 0xBC, "9169498f8aebf8919e11edd9805f4354305c5654f4dcd4f6e467ea0a1b134f39"),
+    ):
+        if hashlib.sha256(gfx.read(pc, size)).hexdigest() != digest:
+            raise ValueError(f"Unexpected GF dimension path at {pc:#x}")
+
+    gf = 0x016F58D8
+    direct, check, stock = gf + 0x10, gf + 0x18, gf + 0x60
+    assert ob_end <= gf
+    prologue = "stp x29, x30, [sp, #-0x40]!"
+    gf_end = emit_cave_insns(gf, [
+        (0xF94047E9, "ldr x9, [sp, #0x88]"),
+        (0xD1019129, "sub x9, x9, #0x64"),
+        (0x910383EA, "add x10, sp, #0xe0"),
+        (enc_b(gf + 12, check), f"b #{check:#x}"),
+        (enc_mov_x(9, 30), "mov x9, x30"),
+        (0x910003EA, "mov x10, sp"),
+        (enc_adrp(check, 11, 0x032F9000), "adrp x11, #0x32f9000"),
+        (0x9133916B, "add x11, x11, #0xce4"),
+        (0xEB0B013F, "cmp x9, x11"),
+        (enc_bcond(gf + 0x24, stock, 1), f"b.ne #{stock:#x}"),
+        (0xB9409D49, "ldr w9, [x10, #0x9c]"),
+        (enc_cmp_w_imm(9, 348), "cmp w9, #0x15c"),
+        (enc_bcond(gf + 0x30, stock, 1), f"b.ne #{stock:#x}"),
+        # Read the same RAM mirror as 0x0158E25C. Only native lens key 0
+        # is eligible. No changes to the shared row, zoom keys or mode code.
+        (enc_adrp(gf + 0x34, 9, 0x02266000), "adrp x9, #0x2266000"),
+        (0xF940ED29, "ldr x9, [x9, #0x1d8]"),
+        (0xD2A020CA, "mov x10, #0x1060000"),
+        (enc_add_x_reg(9, 9, 10), "add x9, x9, x10"),
+        (0x39402529, "ldrb w9, [x9, #9]"),
+        (0x350000C9, f"cbnz w9, #{stock:#x}"),
+        (enc_movz_w(0, 11604), "mov w0, #0x2d54"),
+        (0x79000040, "strh w0, [x2]"),
+        (enc_movz_w(0, 8700), "mov w0, #0x21fc"),
+        (0x79000060, "strh w0, [x3]"),
+        (0xD65F03C0, "ret"),
+        (0xA9BC7BFD, prologue),
+        (enc_b(stock + 4, getter + 4), f"b #{getter + 4:#x}"),
+    ], "ccd348.gf")
+    assert gf_end == isp_stub
+    add_sec4_insn(getter, prologue, enc_b(getter, direct), f"b #{direct:#x}", "ccd348.gf.frame")
+    add_sec4_insn(radial, f"bl #{getter:#x}", enc_bl(radial, gf), f"bl #{gf:#x}", "ccd348.gf.radial")
+
+    # Reserve the remaining hooks. F01, playback and the AF/FOV layout stay fixed.
+    total_sec5_writes = len(sec5_map) + 9 + 4 + 1 + 1
+    dpc_stub = 0x016F59A0
+    assert isp_end <= dpc_stub
+
+    # Nine other CCDs use mode 0x2A. Override only the imaging lookup for
+    # Open Gate, leaving get_mode_code and both EEPROM lookup tables intact.
+    # W20 holds the CCD ID. Tail-call the original function with X1-X3 and
+    # LR (0x03318714) unchanged. Its initial CMP replaces the stub's flags.
+    for pc, expected in (
+        (0x03318564, "mov w20, w0"),
+        (0x033186FC, "mov w0, w20"),
+        (0x03318700, "bl #0x32ec2ac"),
+        (0x03318704, "mov x3, x19"),
+        (0x03318708, "mov w2, w22"),
+        (0x0331870C, "mov w1, w21"),
+        (0x03081020, "cmp w0, #0x5e"),
+    ):
+        if disasm_one(pc, gfx.unpack("<I", pc)[0]) != expected:
+            raise ValueError(f"Unexpected imaging DPC call convention at {pc:#x}")
+    dpc_tail = dpc_stub + 0x14
+    dpc_end = emit_cave_insns(dpc_stub, [
+        (enc_cmp_w_imm(20, 348), "cmp w20, #0x15c"),
+        (enc_bcond(dpc_stub + 0x04, dpc_tail, 1), f"b.ne #{dpc_tail:#x}"),
+        (enc_cmp_w_imm(0, 0x2A), "cmp w0, #0x2a"),
+        (enc_bcond(dpc_stub + 0x0C, dpc_tail, 1), f"b.ne #{dpc_tail:#x}"),
+        (enc_movz_w(0, 0x3C), "mov w0, #0x3c"),
+        (enc_b(dpc_tail, 0x03081020), "b #0x3081020"),
+    ], "ccd348.dpc")
+    add_sec5_insn(0x03318710, "bl #0x3081020", enc_bl(0x03318710, dpc_stub),
+                  f"bl #{dpc_stub:#x}", "ccd348.imaging_dpc")
+    assert dpc_end == 0x016F59B8, f"DPC stub shifts playback/PDAF: {dpc_end:#x}"
+
+    # D. Section 6 in-camera playback mini-trampoline (3840x2880 4:3, compact 14-insn form)
+    sec6_tramp_addr = dpc_end
+    sec6_tbl_addr = sec6_tramp_addr + 14 * 4
     sec6_pairs = [
         (0x068F6E6C, enc_movz_w(0, 0), "sec6.068f6e6c"),
         (0x069F60DC, (2880 << 16) | 3840, "sec6.069f60dc"),
@@ -359,7 +539,7 @@ def build_opengate_24p(
             raise ValueError(f"Unexpected playback word at {label}")
     emit_cave_insns(
         sec6_tramp_addr,
-        build_trampoline_words(sec6_tramp_addr, layout.sec6_loader_target, sec6_tbl_addr),
+        build_compact_trampoline_words(sec6_tramp_addr, layout.sec6_loader_target, sec6_tbl_addr),
         "sec6_tramp",
     )
     add_sec4_insn(
@@ -594,30 +774,72 @@ def build_opengate_24p(
     add_sec5_insn(0x03302C24, "cmp w19, #0x13", enc_b(0x03302C24, s_fov), f"b #{s_fov:#x}", "og_fov_3302c24")
     assert pdaf_pc <= CAVE_END, f"Cave overflow: {pdaf_pc:#x} > {CAVE_END:#x}"
 
-    # Emit Section 5 post-decompress trampoline + table
-    tramp_end = emit_cave_insns(
-        TRAMPOLINE_ADDR,
-        build_trampoline_words(TRAMPOLINE_ADDR, layout.sec5_loader_target, TRAMPOLINE_TABLE),
-        "sec5_tramp",
-    )
-    assert tramp_end == TRAMPOLINE_TABLE
-    add_sec4_insn(
-        layout.sec5_hook_addr,
-        f"bl #{layout.sec5_loader_target:#x}",
-        enc_bl(layout.sec5_hook_addr, TRAMPOLINE_ADDR),
-        f"bl #{TRAMPOLINE_ADDR:#x}",
-        "sec5_loader_hook",
-    )
+    # Header = count[31:27] | destination[26:2] | 0 | stride8.
+    # Bit 0 skips unchanged interleaved words. W4 is caller-saved.
+    # Preserve the loader call at +0x0C, W19 status and chain slot at +0x34.
+    # Branch past the epilogue for the inner loop. Every word still receives
+    # the stock patcher's DC/DSB/IC sequence, even across cache lines.
+    t = TRAMPOLINE_ADDR
+    table = t + 0x78
+    loader = layout.sec5_loader_target
+    tramp_end = emit_cave_insns(t, [
+        (0xA9BE7BFD, "stp x29, x30, [sp, #-0x20]!"),
+        (0x910003FD, "mov x29, sp"),
+        (0xF9000BF3, "str x19, [sp, #0x10]"),
+        (enc_bl(t + 0x0C, loader), f"bl #{loader:#x}"),
+        (0x2A0003F3, "mov w19, w0"),
+        (enc_adr(t + 0x14, 0, table), f"adr x0, #{table:#x}"),
+        (0xB8404401, "ldr w1, [x0], #4"),
+        (0x340000A1, f"cbz w1, #{t + 0x30:#x}"),
+        (0x531B7C23, "lsr w3, w1, #0x1b"),
+        (0x12000024, "and w4, w1, #1"),
+        (0x121E6021, "and w1, w1, #0x7fffffc"),
+        (enc_b(t + 0x2C, t + 0x50), f"b #{t + 0x50:#x}"),
+        (0xD5033B9F, "dsb ish"),
+        (0xD508711F, "ic ialluis"),
+        (0xD5033B9F, "dsb ish"),
+        (0xD5033FDF, "isb"),
+        (0x2A1303E0, "mov w0, w19"),
+        (0xF9400BF3, "ldr x19, [sp, #0x10]"),
+        (0xA8C27BFD, "ldp x29, x30, [sp], #0x20"),
+        (0xD65F03C0, "ret"),
+        (0xB8404402, "ldr w2, [x0], #4"),
+        (0xB9000022, "str w2, [x1]"),
+        (0xD50B7A21, "dc cvac, x1"),
+        (0xD5033B9F, "dsb ish"),
+        (0xD50B7521, "ic ivau, x1"),
+        (0x91001021, "add x1, x1, #4"),
+        (0x0B040821, "add w1, w1, w4, lsl #2"),
+        (0x71000463, "subs w3, w3, #1"),
+        (enc_bcond(t + 0x70, t + 0x50, 1), f"b.ne #{t + 0x50:#x}"),
+        (enc_b(t + 0x74, t + 0x18), f"b #{t + 0x18:#x}"),
+    ], "sec5_tramp")
+    assert tramp_end == table
+    hook = layout.sec5_hook_addr
+    add_sec4_insn(hook, f"bl #{loader:#x}", enc_bl(hook, t), f"bl #{t:#x}", "sec5_hook")
 
     sec5_pairs = [(addr, val, desc) for addr, (_, val, desc) in sorted(sec5_map.items())]
     assert len(sec5_pairs) == total_sec5_writes
-    cur = TRAMPOLINE_TABLE
-    for addr, val, desc in sec5_pairs:
-        assert cur + 8 < sec6_tramp_addr
-        add_sec4(cur, 0, addr, f"sec5_tbl.addr({desc})")
-        add_sec4(cur + 4, 0, val, f"sec5_tbl.val({desc})")
-        cur += 8
-    assert cur + 8 == sec5_tbl_end and gfx.unpack("<2I", cur) == (0, 0)
+    cur = table
+    i = 0
+    while i < len(sec5_pairs):
+        start = sec5_pairs[i][0]
+        end = i + 1
+        stride = 8 if end < len(sec5_pairs) and sec5_pairs[end][0] == start + 8 else 4
+        while end < min(i + 31, len(sec5_pairs)) and sec5_pairs[end][0] == start + stride * (end - i):
+            end += 1
+        if cur + 4 * (1 + end - i) > OG_SEC5_TERMINATOR:
+            raise ValueError("Section 5 run table would overlap OB code")
+        add_sec4(cur, 0, ((end - i) << 27) | start | int(stride == 8), f"sec5_run@{start:#x}")
+        cur += 4
+        for addr, val, desc in sec5_pairs[i:end]:
+            if not 0 < addr < 1 << 27 or DPC_TABLE_START <= addr < DPC_TABLE_END or 0x0379AFC0 <= addr < 0x0379C608:
+                raise ValueError(f"Invalid or protected Section 5 destination {addr:#x}")
+            add_sec4(cur, 0, val, f"sec5_tbl.val({desc})")
+            cur += 4
+        i = end
+    if cur != OG_SEC5_TERMINATOR or gfx.unpack("<2I", cur) != (0, 0):
+        raise ValueError(f"Invalid OG Section 5 terminator at {cur:#x}")
 
     # F. Direct Section 4 data table edits (GEOMETRY rows 14/18 + DIM + CODEC 132..137)
     for grow in (14, 18):
@@ -641,7 +863,11 @@ def build_opengate_24p(
     # Validate zero FP/SIMD across all emitted cave code spans
     for name, start_va, end_va in (
         ("pre_cave", CAVE_PRE_START, pre_pc),
-        ("sec5_tramp", TRAMPOLINE_ADDR, TRAMPOLINE_TABLE),
+        ("sec5_tramp", TRAMPOLINE_ADDR, table),
+        ("ccd348.ob_y", ob_stub, ob_end),
+        ("ccd348.gf", gf, gf_end),
+        ("ccd348.isp", isp_stub, isp_end),
+        ("ccd348.dpc", dpc_stub, dpc_end),
         ("sec6_tramp", sec6_tramp_addr, sec6_tbl_addr),
         ("pdaf_fov_stubs", pdaf_code_start, pdaf_pc),
     ):

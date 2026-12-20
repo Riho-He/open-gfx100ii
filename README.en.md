@@ -2,7 +2,9 @@
 
 [简体中文](./README.md) | **English** | [Changelog](./CHANGELOG.md) | [AI Guided Setup Prompt (CN)](./DEPLOY_PROMPT.md) | [Specs & Benchmarks](./ACHIEVEMENTS.md)
 
-**Open-source Slot 2 RAM-only video, uncompressed internal Bayer RAW, and monitoring suite for the FUJIFILM GFX100 II (v0.3.1).**
+**Open-source Slot 2 RAM-only video, uncompressed internal Bayer RAW, and monitoring suite for the FUJIFILM GFX100 II (v0.3.2).**
+
+> **v0.3.2**　Updates Open Gate defect correction, 4:3 correction centers, optical-black sampling and native GF lens geometry. Three additional scopes now refresh faster. Offline checks passed on both versions. Camera tests are pending. [Changes and upgrade notes](./CHANGELOG.md)
 
 - **Supported Firmware**: GFX100 II **`v2.50`** and **`v2.51`** (all modules build for both versions)
 - **100% Reversible**: Runs purely in volatile RAM from SD Slot 2 — **zero writes to NOR Flash or NVRAM**. Power off and remove the card (or boot normally) to return immediately to stock firmware.
@@ -18,7 +20,7 @@
 
 None of the modules alter Fujifilm's UI text strings (keeping every camera language 100% intact). Only the first two modules borrow rarely used cinema-crop slots; the other four take no resolution slot at all.
 
-> **100% Untouched Stock Modes**: **`8K (16:9)`**, **`DCI 8K (17:9)`**, **`4K HQ`**, **`4K (16:9)`**, **`DCI 4K (17:9)`**, **`FHD`**, RGB Parade / Vectorscope, and **all Still Photography modes** remain completely stock.
+> **100% Untouched Stock Modes**: **`8K (16:9)`**, **`DCI 8K (17:9)`**, **`4K HQ`**, **`4K (16:9)`**, **`DCI 4K (17:9)`**, **`FHD`**, Scopes OFF, and **all Still Photography modes** remain completely stock.
 
 ### 1. True 4:3 Open Gate (`3840×2880` · 23.98P / 24P) `og-24p`
 
@@ -41,12 +43,12 @@ None of the modules alter Fujifilm's UI text strings (keeping every camera langu
 - **How to enable**: Global in **Movie S / M manual shutter** (with **HF Flickerless OFF** and **High Speed Rec OFF**).
 - **Boundaries**: Stills, Auto shutter, BULB, HF Flickerless, and High Speed Rec stay 100% stock.
 
-### 4. 30 fps Fast White Waveform `fast-waveform`
+### 4. 30 fps All-Scopes Boost `fast-waveform`
 
-- **What it does**: Speeds up the sluggish stock `200 ms` (~5 fps) white Waveform to **`30 ms` (up to 30 fps — 6× faster)** for fluid exposure monitoring.
-- **Specs**: Up to `30 fps` on 30/60 Hz feeds and `24 fps` on 24 Hz feeds; keeps all 4 native layouts, exposure calibration, and busy guards intact.
-- **How to enable**: Enable the native **White Waveform** in `DISP. CUSTOM SETTING`.
-- **Boundaries**: White Waveform only; RGB Parade and Vectorscope keep stock refresh timing.
+- **What it does**: Speeds up the sluggish stock `200 ms` (~5 fps) refresh across **all four active scope modes** — **White Waveform**, **White Parade**, **RGB Parade**, and **Vectorscope** — to **`30 ms` (up to 30 fps — 6× faster)** at their single convergence point (`0x034DC9B0`).
+- **Specs**: Up to `30 fps` on 30/60 Hz feeds and `24 fps` on 24 Hz feeds; keeps all 4 native layouts, stock hardware descriptors, busy-flag non-reentrancy protection, and resource-failure retry intact. (White Waveform is camera-verified on v2.50/v2.51; Parade & Vectorscope are E2 Unicorn-verified on both versions and awaiting final camera verification.)
+- **How to enable**: Enable any native scope (Waveform / White Parade / RGB Parade / Vectorscope) in `DISP. CUSTOM SETTING`.
+- **Boundaries**: Scopes OFF and invalid modes remain 100% stock bypass; the native busy guard prevents overlap if any scope's hardware execution exceeds 30 ms.
 
 ### 5. Open Gate HDMI 4:3 Centered Monitoring `hdmi-4x3`
 

@@ -1,5 +1,99 @@
 # 更新日志 · Changelog
 
+## v0.3.2 — Open Gate Image Quality Fixes & 30 fps All-Scopes Monitoring
+
+*2026-12-21*
+
+### 中文
+
+- **修复 Open Gate 23.98P / 24.00P 暗场亮点（前端静态坏点校正）**
+  - 感谢社区提供暗场对照样片。测试发现，即使刚在机内执行过 `PIXEL MAPPING`，Open Gate 画面中仍会出现位置固定的亮点。
+  - 一位用户在 GFX100 II v2.51 上盖好镜头盖，以 ISO 800、24P、F-Log2 拍摄暗场。H.265 画面中可见约 43 个亮点，12-bit `.FRW` RAW 中有 13 个坏点超过 `+4 DN` 阈值。同一机身分别用原厂和打补丁后的 4K 16:9 模式拍摄时，传感器相同区域均未检出坏点。
+  - **根因与修复**　此前 Open Gate 读取的静态坏点表项为空。本版将 Open Gate 成像通路的静态坏点校正（DPC）查询改为读取机身已有的全幅 4:3 坏点表，直接使用本机的校准数据。
+  - **保留 PDAF 校正链路**　原厂共享校准表、全局传感器模式码和独立的相位对焦坏点校正通路均保持不变。补丁不会改写机身保存的校准数据。
+
+- **修正 Open Gate 全幅 ISP 校正中心与光学黑区采样位置**
+  - **ISP 校正中心**　修正沿用原裁切视频模式参数造成的 351 行纵向偏差。三路图像处理均采用与全幅 4:3 读出区域对应的校正中心，覆盖首次完整装载和后续单独更新。
+  - **光学黑区采样**　将主光学黑区采样窗口和全部 9 个辅助统计窗口的纵向位置对齐 Open Gate 传感器读出区域，保留原厂校准值、边界限幅和启用条件。
+  - 继续保留 `v0.3.1` 的 Open Gate 暗部水平条纹修复。
+
+- **修正 Open Gate 原生 GF 镜头校正参考尺寸**
+  - **根因与修复**　原有视频模式查表逻辑可能将裁切后的传感器尺寸传给原生 GF 镜头校正流程。现在两处尺寸查询均使用全幅参考尺寸 `11604×8700`，与 GFX ETERNA 55 原厂 Open Gate 一致。
+  - 保留原厂镜头校准曲线、变焦与对焦插值、手动镜头校正设置。录像分辨率保持不变。
+  - **交叉验证**　使用 GF45-100mmF4 R LM OIS WR 的校准数据进行离线仿真。**120 组变焦与对焦样本**中，三路镜头校正输出参数块均与 GFX ETERNA 55 v1.20 逐字节一致。
+
+- **将波形图提速扩展至全部四种监看示波器（`fast-waveform`）**
+  - 此前仅标准白色波形图支持提速。
+  - `v0.3.2` 将以下四种原厂示波器的**刷新调度间隔上限统一设为 30 ms（最高 30 fps）**。
+    - 白色波形图（White Waveform）
+    - 白色 Parade（White Parade）
+    - RGB Parade
+    - 矢量示波器（Vectorscope）
+  - 保留全部 4 种原厂显示布局、硬件处理参数、硬件忙保护及资源申请失败后的重试机制。关闭示波器（OFF）时沿用原厂逻辑。
+  - 实际刷新率取决于监看帧率与硬件负载。
+
+- **兼容性与回归验证**
+  - 支持 GFX100 II **`v2.50` 和 `v2.51`** 两版固件。
+  - **63 种非空功能组合 × 2 个固件版本（126/126）**全部通过离线构建与冲突检查，另通过 664 个 Unicorn 启动验证场景。
+  - 每版固件均穷举检查了 **519 个传感器模式**。四项成像修正仅作用于 Open Gate（`CCD 348`）。
+  - AF、PDAF、对焦区域映射、对焦框几何，以及半按快门和按下 `AF-ON` 时的视角稳定性均通过离线仿真回归测试。
+  - **14/14 项发布测试通过**，`scripts/release_audit.py` 审计结果为 0 个问题。
+  - 继续支持六合一全能套装（Full）、经典 R3 四合一、各单功能独立构建及模块化定制打包器。
+
+- **升级指引**
+  - 使用 `v0.3.1` 或更早版本且启用了 Open Gate 或示波器提速的用户，请下载新版源码，按机身当前固件版本（`2.50` 或 `2.51`）重新构建。
+  - 请使用同一次构建生成的 `ffboot.bin` 和 `marble_init.bin` 成对替换旧文件。
+  - 如果当前组合既不含 `og-24p`，也不含 `fast-waveform`，则无需为本版重新构建。
+  - 继续采用 **Slot 2 纯内存（RAM-only）启动**，不改写 NOR Flash 或 NVRAM。
+
+> **验证状态**　本次新增修正均已通过双版本离线验证。暗场亮点抑制效果、镜头校正后的画面几何、自动对焦精度，以及新增三种示波器的实际刷新表现，仍待实机复测。
+
+### English
+
+- **Fix Open Gate 23.98P / 24.00P Hot Pixels (Static Defect Pixel Correction)**
+  - Thanks to community testing that identified persistent bright pixels in Open Gate footage, even immediately after performing in-camera `PIXEL MAPPING`.
+  - In one reported dark-frame test on a GFX100 II v2.51 at ISO 800, 24P, F-Log2, approximately 43 bright pixels were visible in H.265 footage and 13 defective pixels exceeded `+4 DN` in 12-bit `.FRW` RAW. The same physical sensor area produced clean footage in stock and patched 4K 16:9 modes.
+  - **Root cause & fix** — Open Gate was referencing an empty static defect correction entry. This release redirects the imaging DPC lookup exclusively for Open Gate to the camera's existing full-sensor 4:3 defect map, allowing the image-processing pipeline to use the camera's own calibrated defect data.
+  - **PDAF protection** — Preserves the original shared calibration tables, global sensor mode code and independent phase-detection defect correction path. No changes to the camera's stored calibration data.
+
+- **Correct Open Gate Full-Sensor ISP Geometry & Optical Black Sampling**
+  - **ISP correction centers** — Corrects a 351-row vertical offset inherited from the original cropped video geometry. All three ISP correction channels now use the proper full-sensor 4:3 reference center, including both initial configuration and subsequent parameter updates.
+  - **Optical black calibration** — Corrects the vertical alignment of the main optical black window and all nine auxiliary sampling windows to match the Open Gate sensor readout, preserving factory calibration values, boundary limits and enable conditions.
+  - Retains the Open Gate shadow banding fix introduced in `v0.3.1`.
+
+- **Correct Native GF Lens Correction Geometry in Open Gate**
+  - **Root cause & fix** — The original video-mode lookup could supply cropped sensor reference dimensions to the native GF lens correction pipeline. Both dimension queries now use the correct `11604×8700` full-sensor reference, matching the factory GFX ETERNA 55 Open Gate implementation.
+  - Preserves original lens calibration curves, zoom and focus interpolation, manual lens correction settings and recording resolution.
+  - **Cross-verification** — Using GF45-100mmF4 R LM OIS WR calibration data, all **120 zoom and focus samples** matched the GFX ETERNA 55 v1.20 reference across all three lens correction channels, with byte-for-byte identical output parameter blocks in offline emulation.
+
+- **Expand Fast Waveform to All Four Monitoring Scopes (`fast-waveform`)**
+  - Previously, only the standard white waveform benefited from accelerated refresh.
+  - `v0.3.2` extends the **30 ms refresh interval cap (up to 30 fps)** to all four native monitoring scopes.
+    - White Waveform
+    - White Parade
+    - RGB Parade
+    - Vectorscope
+  - Preserves all four native display layouts, hardware processing parameters, busy-state protection and resource retry behavior. The OFF setting retains its original behavior.
+  - Actual refresh rate depends on the monitoring frame rate and hardware workload.
+
+- **Compatibility & Regression Verification**
+  - Fully supports GFX100 II firmware **`v2.50` and `v2.51`**.
+  - All **63 non-empty feature combinations × 2 firmware versions (126/126)** passed offline synthesis and conflict checks, including 664 Unicorn startup verification cases.
+  - Exhaustively checked all **519 sensor modes per firmware version**. The four imaging corrections are isolated to Open Gate (`CCD 348`).
+  - AF, PDAF, AF region mapping, focus box geometry and shutter half-press / `AF-ON` field-of-view regression checks passed in offline emulation.
+  - All **14/14 release tests passed**, with zero findings from `scripts/release_audit.py`.
+  - Existing 6-in-1 Full Suite, R3 quartet, standalone modules and modular customizer remain supported.
+
+- **Upgrade Instructions**
+  - Users running `v0.3.1` or earlier with Open Gate or Fast Waveform enabled should download the updated source and rebuild for their exact camera firmware version (`2.50` or `2.51`).
+  - Replace `ffboot.bin` and `marble_init.bin` together using files from the same build.
+  - Configurations containing neither `og-24p` nor `fast-waveform` do not require rebuilding for this update.
+  - As always, operation remains **Slot 2 RAM-only**, with no NOR Flash or NVRAM modifications.
+
+> **Verification status** — All new corrections have passed dual-firmware offline verification. Final on-camera validation of dark-frame hot pixel suppression, lens correction geometry, autofocus accuracy and the newly accelerated monitoring scopes is pending.
+
+---
+
 ## v0.3.1 · 2026-12-20 · Open Gate 暗部水平条纹（Banding）修复
 
 ### 中文

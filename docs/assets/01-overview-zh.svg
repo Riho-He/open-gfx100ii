@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 638" width="1200" height="638" role="img" aria-label="open-gfx100ii · 六合一视频、RAW 内录与监看套装 (v0.3.1)">
-  <title>open-gfx100ii · 六合一视频、RAW 内录与监看套装 (v0.3.1)</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 638" width="1200" height="638" role="img" aria-label="open-gfx100ii · 六合一视频、RAW 内录与监看套装 (v0.3.2)">
+  <title>open-gfx100ii · 六合一视频、RAW 内录与监看套装 (v0.3.2)</title>
   <defs>
     <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#0f141c"/>
@@ -34,7 +34,7 @@
   <rect x="1" y="1" width="1198" height="636" rx="15" fill="url(#glowRose)"/>
 
   <circle cx="46" cy="39" r="4" fill="#22c55e"/>
-  <text x="58" y="43" class="mono" font-size="12" font-weight="600" fill="#9aa7b8" letter-spacing="0.06em">FUJIFILM GFX100 II · v0.3.1</text>
+  <text x="58" y="43" class="mono" font-size="12" font-weight="600" fill="#9aa7b8" letter-spacing="0.06em">FUJIFILM GFX100 II · v0.3.2</text>
   <text x="40" y="76" class="sans" font-size="25" font-weight="700" fill="#f0f4f8">open-gfx100ii · 六合一视频、RAW 内录与监看套装</text>
   <text x="40" y="100" class="sans" font-size="13.5" fill="#9aa7b8">支持 v2.50 与 v2.51 双版本 · 63 种非空组合自由选装 · 单张 Slot 2 SD 卡纯内存运行</text>
 
@@ -104,19 +104,19 @@
     <rect x="40" y="354" width="362" height="216" rx="12" fill="#151b23" stroke="#293342" stroke-width="1"/>
     <rect x="40" y="354" width="362" height="4" fill="#22c55e" clip-path="url(#cardClip4)"/>
     <text x="58" y="382" class="mono" font-size="11" font-weight="700" fill="#22c55e">04</text>
-    <text x="80" y="382" class="sans" font-size="14.5" font-weight="700" fill="#f0f4f8">30 帧高刷波形图</text>
+    <text x="80" y="382" class="sans" font-size="14.5" font-weight="700" fill="#f0f4f8">30 帧全示波器提速</text>
     <g transform="translate(358,367)" fill="none" stroke="#22c55e" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="3" width="24" height="18" rx="2.5" stroke-opacity="0.35"/><polyline points="4,16 7,13 10,15 13,8 16,12 19,7 22,14"/></g>
     <text x="58" y="424" class="mono" font-size="25" font-weight="700" fill="#22c55e">30 fps</text>
     <text x="58" y="444" class="mono" font-size="11" fill="#9aa7b8">200 ms <tspan class="sans">→</tspan> 30 ms · 原厂 6 倍</text>
     <line x1="58" y1="457" x2="384" y2="457" stroke="#2d3848" stroke-width="1"/>
     <circle cx="62" cy="475" r="2.2" fill="#22c55e" fill-opacity="0.85"/>
-    <text x="72" y="479" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">沿用原厂白色 Waveform 菜单</text>
+    <text x="72" y="479" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">Waveform / 白&amp;RGB Parade / 矢量仪</text>
     <circle cx="62" cy="496" r="2.2" fill="#22c55e" fill-opacity="0.85"/>
-    <text x="72" y="500" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">4 种布局与 17 项曝光参数不变</text>
+    <text x="72" y="500" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">4 布局、原厂参数与忙保护不变</text>
     <circle cx="62" cy="517" r="2.2" fill="#22c55e" fill-opacity="0.85"/>
     <text x="72" y="521" class="sans" font-size="12" fill="#f0f4f8" fill-opacity="0.88">32B 启动指纹校验防错版写入</text>
     <rect x="56" y="534" width="330" height="24" rx="6" fill="#1b222c" stroke="#293342"/>
-    <text x="221.0" y="550" text-anchor="middle" class="sans" font-size="11" font-weight="600" fill="#9aa7b8">白色波形图 · 双版本实机通过</text>
+    <text x="221.0" y="550" text-anchor="middle" class="sans" font-size="11" font-weight="600" fill="#9aa7b8">波形实机通过 · 全示波器 E2 验真</text>
   </g>
 
   <g id="card-5">

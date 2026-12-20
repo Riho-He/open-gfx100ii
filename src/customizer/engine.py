@@ -5,7 +5,7 @@ directly from user-supplied official Fujifilm `.DAT` firmware updaters with 0 B 
   1. `og-24p`         : Full-sensor 4:3 Open Gate 3840x2880 (23.98P / 24.00P)
   2. `oversampled-4k` : 8K 1x1 -> 4K (23.98..29.97P) hardware RZL2 oversampling
   3. `shutter-180`    : Reload-safe 180-deg shutter angle auto-follow (with 1/60 dial fix)
-  4. `fast-waveform`  : 30 ms (up to 30 fps) white Waveform refresh
+  4. `fast-waveform`  : 30 ms (up to 30 fps) all-scopes refresh (Waveform, White/RGB Parade, Vectorscope)
   5. `hdmi-4x3`       : Open Gate HDMI 4:3 centered monitoring (FHD & UHD pillarbox)
   6. `raw-a`          : RAW-A v1.0 uncompressed 12-bit Bayer RAW internal recording (OG + 4K)
 
@@ -29,10 +29,15 @@ from ..bundle_r3 import (
     OS4K_CAVE_BASE,
     build_r3_video_quartet,
 )
-from ..fast_waveform.builder import WAVE_SITE_ADDR, build_fast_waveform_tail
+from ..fast_waveform.builder import (
+    LAST_TICK_PAGE_ADDR,
+    WAVE_FINGERPRINT_START,
+    WAVE_SITE_ADDR,
+    build_fast_waveform_tail,
+)
 from ..firmware_dat import FirmwareImage
 from ..hdmi_monitor.builder import HDMI_LEAF_BASE, HDMI_SITE, assemble_hdmi_leaf
-from ..opengate_24p import build_opengate_24p
+from ..opengate_24p import OG_SEC5_TERMINATOR, build_opengate_24p
 from ..oversampled_4k import build_oversampled_4k
 from ..raw_a.builder import (
     BSS_BASE,
@@ -91,9 +96,9 @@ MODULE_CATALOG: Tuple[Dict[str, Any], ...] = (
         "name": "Open Gate 24P",
         "category": "video",
         "buildable": True,
-        "evidence": "实机已验 (v2.50 / v2.51)",
+        "evidence": "原功能实机已验，坏点、校正中心、光学黑区和 GF 镜头修正已通过离线验证",
         "summary": "满幅 4:3 3840×2880（23.98P / 24P，借用 35mm 4.8K 3:2，含 PDAF / 机内回放）",
-        "sec4_rx_bytes": 2156,
+        "sec4_rx_bytes": 2180,  # 136 B pre-cave + [0x016F5400, 0x016F5BFC), including terminators
         "sec4_data_bytes": 0,
         "sec5_caves": {},
         "bss_bytes": 0,
@@ -107,7 +112,7 @@ MODULE_CATALOG: Tuple[Dict[str, Any], ...] = (
         "buildable": True,
         "evidence": "实机已验 (v2.50 / v2.51)",
         "summary": "7680×4320 1×1 → 硬件 2× 超采 4K（23.98–29.97P，借用 Premista 5.4K，H.265 / ProRes）",
-        "sec4_rx_bytes": 300,
+        "sec4_rx_bytes": 312,  # chained leaf, including table terminator and alignment
         "sec4_data_bytes": 0,
         "sec5_caves": {},
         "bss_bytes": 0,
@@ -130,11 +135,11 @@ MODULE_CATALOG: Tuple[Dict[str, Any], ...] = (
     },
     {
         "id": "fast-waveform",
-        "name": "30 帧白色波形图",
+        "name": "30 帧全示波器提速",
         "category": "video",
         "buildable": True,
-        "evidence": "实机已验 (v2.50 / v2.51)",
-        "summary": "白色亮度波形图刷新间隔由 200 ms（5 帧）降至 30 ms（最高 30 帧）",
+        "evidence": "波形实机已验 · Parade/矢量仪 E2 已验 (v2.50 / v2.51)",
+        "summary": "同时加速白色波形图、白色 Parade、RGB Parade 与矢量示波器（200 ms → 30 ms，最高 30 帧；OFF 保持原厂旁路）",
         "sec4_rx_bytes": 160,
         "sec4_data_bytes": 0,
         "sec5_caves": {},
@@ -577,7 +582,7 @@ def compose_custom_manifest(
             raise RuntimeError(f"Unexpected fast-waveform return slot @ {FW_LEAF_RET_SITE:#x}")
         add_words(fw_map, "fast-waveform")
         expected_sec5_writes[WAVE_SITE_ADDR] = int(fw_meta["sec5_branch_word"], 16)
-        fw_check_base = WAVE_SITE_ADDR - 12
+        fw_check_base = WAVE_FINGERPRINT_START
         fw_check_words = list(struct.unpack("<8I", gfx.read(fw_check_base, 32)))
         leaf_chain.append({"name": "fast-waveform", "entry": FW_CAVE_ADDR, "exit_ret": FW_LEAF_RET_SITE})
 
@@ -591,6 +596,16 @@ def compose_custom_manifest(
         )
         add_words(raw_leaf_info["words"], "raw-a+hdmi" if has_hdmi else "raw-a")
         leaf_chain.append({"name": "raw-a+hdmi" if has_hdmi else "raw-a", "entry": raw_leaf_info["entry"], "exit_ret": None})
+
+    # Null headers are stock zero words, absent from the patch manifest.
+    # Reject an otherwise "free" allocation over a table terminator.
+    if has_og:
+        terminators = [OG_SEC5_TERMINATOR, 0x016F5A08]
+        if has_os4k:
+            terminators.append(0x016F5C84)
+        for address in terminators:
+            if address in merged or address + 4 in merged:
+                raise ValueError(f"Section-4 terminator collision at {address:#x}")
 
     # 6. Wire deterministic boot leaf chain: base_chain_slot -> leaf[0] -> leaf[1] -> ...
     if leaf_chain:
@@ -747,7 +762,7 @@ def verify_custom_in_unicorn(composed: Dict[str, Any]) -> Dict[str, Any]:
         if decompress_rc != 0:
             # All guarded leaf installers (fast-waveform, hdmi-4x3, raw-a) MUST skip on decompress_rc != 0
             if fw_base is not None and fw_words is not None:
-                assert struct.unpack("<I", bytes(mu.mem_read(fw_base + 12, 4)))[0] == fw_words[3], (
+                assert list(struct.unpack("<8I", bytes(mu.mem_read(fw_base, 32)))) == fw_words, (
                     f"{mode}: fast-waveform wrote on decompress fail"
                 )
             if hdmi_base is not None and hdmi_words is not None:
@@ -770,6 +785,15 @@ def verify_custom_in_unicorn(composed: Dict[str, Any]) -> Dict[str, Any]:
         for a, want in exp_s5.items():
             got = struct.unpack("<I", bytes(mu.mem_read(a, 4)))[0]
             assert got == want, f"{mode}: sec5 @ {a:#x} got {got:#x} want {want:#x}"
+
+        if fw_base is not None and WAVE_SITE_ADDR in exp_s5:
+            for raw_ms in (0, 1, 29, 30, 31, 200, 0xFFFF):
+                mu.reg_write(reg.UC_ARM64_REG_X0, 0xDEADBEEF12345678)
+                mu.reg_write(reg.UC_ARM64_REG_X1, raw_ms)
+                mu.emu_start(WAVE_SITE_ADDR, WAVE_SITE_ADDR + 4, count=16)
+                assert mu.reg_read(reg.UC_ARM64_REG_PC) == WAVE_SITE_ADDR + 4, f"{mode}: wave return PC mismatch"
+                assert mu.reg_read(reg.UC_ARM64_REG_X0) == LAST_TICK_PAGE_ADDR, f"{mode}: wave ADRP x0 mismatch"
+                assert mu.reg_read(reg.UC_ARM64_REG_X1) == min(raw_ms, 30), f"{mode}: wave clamp mismatch"
 
         if raw_leaf is not None:
             if dirty_cave or bad_hook_site is not None:

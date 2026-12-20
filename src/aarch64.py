@@ -251,6 +251,33 @@ def build_trampoline_words(tramp_addr: int, loader_target: int, table_addr: int)
     ]
 
 
+def build_compact_trampoline_words(tramp_addr: int, loader_target: int, table_addr: int) -> List[Tuple[int, str]]:
+    """Generate a compact 14-instruction cache-coherent post-decompression patch trampoline.
+
+    Uses `x3` as the table cursor so the stock loader's return value in `x0` is preserved untouched
+    without saving/restoring `x19`, cleans every modified cache line with `dc cvac`, and finishes
+    with ARMv8-A `dsb ish; ic ialluis; dsb ish; isb`.
+    """
+    loop_pc = tramp_addr + 0x0C
+    done_pc = tramp_addr + 0x20
+    return [
+        (0xA9BF7BFD, "stp x29, x30, [sp, #-0x10]!"),
+        (enc_bl(tramp_addr + 0x04, loader_target), f"bl #{loader_target:#x}"),
+        (enc_adr(tramp_addr + 0x08, 3, table_addr), f"adr x3, #{table_addr:#x}"),
+        (0x28C10861, "ldp w1, w2, [x3], #8"),
+        (0x34000081, f"cbz w1, #{done_pc:#x}"),
+        (0xB9000022, "str w2, [x1]"),
+        (0xD50B7A21, "dc cvac, x1"),
+        (enc_b(tramp_addr + 0x1C, loop_pc), f"b #{loop_pc:#x}"),
+        (0xD5033B9F, "dsb ish"),
+        (0xD508711F, "ic ialluis"),
+        (0xD5033B9F, "dsb ish"),
+        (0xD5033FDF, "isb"),
+        (0xA8C17BFD, "ldp x29, x30, [sp], #0x10"),
+        (0xD65F03C0, "ret"),
+    ]
+
+
 def merge_ranges(ranges: Iterable[Tuple[int, int]]) -> List[Tuple[int, int]]:
     ordered = sorted((s, e) for s, e in ranges if e > s)
     if not ordered:

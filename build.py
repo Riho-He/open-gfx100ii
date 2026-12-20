@@ -7,7 +7,7 @@ optionally invokes an external `fujimod` packager to generate byte-audited Slot 
 boot files (`ffboot.bin` + `marble_init.bin`).
 
 Examples:
-  # Default: build the 6-in-1 Full Suite (Open Gate 24P + 8K->4K + 180° Shutter + 30 fps Waveform + HDMI 4:3 + RAW-A v1.0):
+  # Default: build the 6-in-1 Full Suite (Open Gate 24P + 8K->4K + 180° Shutter + 30 fps All-Scopes + HDMI 4:3 + RAW-A v1.0):
   python3 build.py --fw-version 2.50 --firmware-dir firmware --out-dir build
 
   # Classic R3 4-in-1 Video Quartet (without RAW-A / HDMI):

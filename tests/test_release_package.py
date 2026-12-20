@@ -15,6 +15,7 @@ if str(ROOT) not in sys.path:
 
 from scripts.release_audit import audit_repository  # noqa: E402
 from src.aarch64 import (  # noqa: E402
+    build_compact_trampoline_words,
     build_trampoline_words,
     decode_b_target,
     decode_bl_target,
@@ -79,6 +80,13 @@ class TestAArch64Helpers(unittest.TestCase):
         for idx, (w, expected) in enumerate(tramp):
             self.assertEqual(disasm_one(0x016F5400 + idx * 4, w), expected)
 
+        compact = build_compact_trampoline_words(0x016F59B8, 0x0158F478, 0x016F59F0)
+        self.assertEqual(len(compact), 14)
+        cblob = b"".join(struct.pack("<I", w) for w, _ in compact)
+        self.assertEqual(validate_cave_instructions(0x016F59B8, cblob, require_no_fp=True), [])
+        for idx, (w, expected) in enumerate(compact):
+            self.assertEqual(disasm_one(0x016F59B8 + idx * 4, w), expected)
+
         # Inject a scalar FP instruction (`fadd s0, s1, s2` = 0x1E222820) and ensure rejection
         fp_blob = struct.pack("<I", 0x1E222820)
         self.assertTrue(validate_cave_instructions(0x016F5400, fp_blob, require_no_fp=True))
@@ -122,22 +130,44 @@ class TestMethod4LZSS(unittest.TestCase):
 
 class TestFastWaveform(unittest.TestCase):
     def test_assemble_wave_s_30ms(self) -> None:
-        from src.fast_waveform.builder import CAVE_ADDR, WAVE_SITE_ADDR, assemble_wave_s
+        from src.fast_waveform.builder import (
+            CAVE_ADDR,
+            LAST_TICK_PAGE_ADDR,
+            WAVE_CONTINUE_ADDR,
+            WAVE_SITE_ADDR,
+            assemble_wave_s,
+        )
 
+        self.assertEqual(WAVE_SITE_ADDR, 0x034DC9B0)
+        self.assertEqual(WAVE_CONTINUE_ADDR, 0x034DC9B4)
         for ver in ("2.50", "2.51"):
             code, branch, limit_va = assemble_wave_s(version=ver, wave_ms=30, tail_install=False)
             self.assertEqual(len(code), 176)
             self.assertEqual(limit_va, CAVE_ADDR + 0x70)
+            self.assertEqual(struct.unpack_from("<I", code, 0x40)[0], 0x91004021)  # add x1, x1, #16
             self.assertEqual(decode_b_target(WAVE_SITE_ADDR, branch), limit_va)
-            # Confirm exact 30 ms (`#0x1e`) clamp instructions at cave + 0x70..0x80
+            # Confirm exact 30 ms (`#0x1e`) all-scopes clamp + cave-relocated ADRP at cave + 0x70..0x84
             clamp_words = struct.unpack_from("<4I", code, 0x70)
-            self.assertEqual(clamp_words, (0x12003C01, 0x7100783F, 0x54000049, 0x528003C1))
+            self.assertEqual(
+                clamp_words,
+                (0x7100783F, 0x54000049, 0x528003C1, enc_adrp(CAVE_ADDR + 0x7C, 0, LAST_TICK_PAGE_ADDR)),
+            )
+            self.assertEqual(decode_b_target(CAVE_ADDR + 0x80, struct.unpack_from("<I", code, 0x80)[0]), WAVE_CONTINUE_ADDR)
 
             tail_code, tail_branch, tail_limit_va = assemble_wave_s(version=ver, wave_ms=30, tail_install=True)
             self.assertEqual(len(tail_code), 160)
+            self.assertEqual(struct.unpack_from("<I", tail_code, 0x34)[0], 0x91004021)  # add x1, x1, #16
+            self.assertEqual(struct.unpack_from("<I", tail_code, 0x5C)[0], 0xD65F03C0)  # ret @ 0x016F5F5C
             self.assertEqual(tail_limit_va, CAVE_ADDR + 0x60)
             self.assertEqual(decode_b_target(WAVE_SITE_ADDR, tail_branch), tail_limit_va)
-            self.assertEqual(struct.unpack_from("<4I", tail_code, 0x60), clamp_words)
+            self.assertEqual(
+                struct.unpack_from("<4I", tail_code, 0x60),
+                (0x7100783F, 0x54000049, 0x528003C1, enc_adrp(CAVE_ADDR + 0x6C, 0, LAST_TICK_PAGE_ADDR)),
+            )
+            self.assertEqual(
+                decode_b_target(CAVE_ADDR + 0x70, struct.unpack_from("<I", tail_code, 0x70)[0]),
+                WAVE_CONTINUE_ADDR,
+            )
 
 
 class TestReleaseAudit(unittest.TestCase):
@@ -168,6 +198,7 @@ class TestTargets(unittest.TestCase):
         b_full = compute_budget(LIVE_MODULE_IDS)
         self.assertTrue(b_full["can_build_now"])
         self.assertTrue(b_full["fits_ffboot"])
+        self.assertEqual(b_full["sec4_rx"]["free"] - b_full["sec4_data"]["spill_to_rx"], 12)
         b_res = compute_budget(["shutter-180", "af-v7-serial"])
         self.assertFalse(b_res["can_build_now"])
 
@@ -198,7 +229,7 @@ class TestOptionalEndToEndBuild(unittest.TestCase):
                 set(receipt_250["manifests"].keys()),
                 {"opengate-24p", "oversampled-4k", "shutter-180", "fast-waveform", "hdmi-4x3", "raw-a", "r3", "full"},
             )
-            self.assertEqual(receipt_250["manifests"]["r3"]["total_words"], 908)
+            self.assertEqual(receipt_250["manifests"]["r3"]["total_words"], 911)
             self.assertEqual(receipt_250["manifests"]["r3"]["wave_ms"], 30)
             self.assertEqual(receipt_250["manifests"]["fast-waveform"]["words"], 45)
             self.assertEqual(receipt_250["manifests"]["fast-waveform"]["wave_ms"], 30)
@@ -207,12 +238,12 @@ class TestOptionalEndToEndBuild(unittest.TestCase):
             ])
             self.assertEqual(
                 receipt_250["manifests"]["fast-waveform"]["sha256"],
-                "6911932bd6242a64bb56cfe91c78cf92d095a7dbda6e907861e525e83f6c975b",
+                "8fbeb92113792fb7d317273affbf7385d1eb3494fe854c5c5702e1c1b7e2416f",
             )
 
             self.check_video_targets(receipt_250, (
-                "a389293506612a1951f0d3130f5238b76f8711fad3399741b82daaa3867b3589",
-                "5b0094604de3bc58f7174ffbd2518d9bf9d1b89f4352f8e55ab15f1a77c3c90e",
+                "f14817797a866f48cbcbc9fd0f50e97956a73c210f48fd8a1f2b1125f2bde8c8",
+                "ab5e42754d4af9e03e63b37436d435e9436133dd36fe2f77511569cb1c92032d",
             ))
 
             # Also verify `--features` modular customizer without ETERNA (4K RAW + 180° Shutter)
@@ -255,11 +286,11 @@ class TestOptionalEndToEndBuild(unittest.TestCase):
                 self.assertEqual(receipt_251["manifests"]["fast-waveform"]["words"], 45)
                 self.assertEqual(
                     receipt_251["manifests"]["fast-waveform"]["sha256"],
-                    "ec6170dd75b9bc3e853d18190f34e92e2a37f0473f90924c3174aadbb1ea8441",
+                    "2e1e5bb427039377ba2cf24d6841e5e3df51e971ce58cf3900f7487262def02b",
                 )
                 self.check_video_targets(receipt_251, (
-                    "27d1b09d610b9532dbf61faaafba70790dfab749cb91cb3e5e26f6904409ff80",
-                    "9a3a753166d1fcd465edbd5e31210b25c5e01eeecf382077e69c2fbf45643644",
+                    "a738419b81dab7a9b3504f001f09d0799b2bc9c15a3eb2a65a260f798bfb40a4",
+                    "1b2b5b46dc51ab289d4449cf90a1dc3bf96d1fa33b0752a510559442f6e3fded",
                 ))
 
     def check_video_targets(self, receipt, digests):
