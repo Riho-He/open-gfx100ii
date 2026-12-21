@@ -2260,6 +2260,24 @@ fn cmd_direct_export(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn create_recovery_output(path: &Path) -> Result<BufWriter<File>, String> {
+    // Claim the path atomically: even a different name can alias the input.
+    File::options()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map(BufWriter::new)
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => {
+                format!(
+                    "recover: {} already exists; choose a new output path",
+                    path.display()
+                )
+            }
+            _ => format!("recover: cannot create {}: {e}", path.display()),
+        })
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
@@ -2322,7 +2340,7 @@ fn run() -> Result<(), String> {
                 let meta = auto_discover_meta(&inputs[0]).and_then(|p| parse_ra5a_meta_file(&p).ok());
                 let rec_bytes = detect_ra5f_rec_bytes(&file, fsize, meta.as_ref().map_or(0, |m| m.frame_rec_bytes))?;
                 let idx = scan_ra5f_index(&file, fsize, rec_bytes)?;
-                let mut w = BufWriter::new(File::create(&out_p).map_err(|e| format!("{e}"))?);
+                let mut w = create_recovery_output(&out_p)?;
                 let mut buf = vec![0u8; rec_bytes];
                 for &(slot, _, _) in &idx.frames {
                     read_exact_at(&file, &mut buf, (slot as u64) * (rec_bytes as u64))?;
@@ -2337,7 +2355,7 @@ fn run() -> Result<(), String> {
                 return Ok(());
             }
             let (fhdr, segs, frames, warnings) = scan_segments(&inputs, true)?;
-            let mut w = BufWriter::new(File::create(&out_p).map_err(|e| format!("{e}"))?);
+            let mut w = create_recovery_output(&out_p)?;
             let mut hdr_copy = fhdr.raw;
             hdr_copy[0x20..0x24].copy_from_slice(&0u32.to_le_bytes()); // merged segment 0
             let crc = crc32(&hdr_copy[..BLOCK_ALIGN - 4]);
