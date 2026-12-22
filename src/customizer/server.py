@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import http.server
 import json
+import os
+import shlex
 import socketserver
 import threading
 import urllib.parse
@@ -42,6 +44,13 @@ def create_ui_handler(
     cache_dir = work_out / "cache"
     recipe_file = (recipe_path or DEFAULT_RECIPE_V250).resolve()
     packager_path = packager.resolve() if packager else None
+    # Preserve relative paths and escape spaces/quotes for the command shown in the UI.
+    packager_arg = ""
+    if packager:
+        if os.name == "nt":
+            packager_arg = "'" + str(packager).replace("'", "''") + "'"
+        else:
+            packager_arg = shlex.quote(str(packager))
 
     state_lock = threading.Lock()
     fw_cache: Dict[str, FirmwareImage] = {}
@@ -92,6 +101,7 @@ def create_ui_handler(
                         "modules": list(MODULE_CATALOG),
                         "presets": list(PRESETS),
                         "packager_ready": bool(packager_path and packager_path.is_file()),
+                        "packager_arg": packager_arg,
                         "firmware_dir": str(fw_dir),
                         "out_dir": str(work_out),
                         "default_budget": compute_budget(PRESETS[0]["features"]),

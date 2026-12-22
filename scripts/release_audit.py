@@ -72,6 +72,8 @@ REQUIRED_FILES = (
     "CHANGELOG.md",
     "DEPLOY_PROMPT.md",
     "build.py",
+    "scripts/build_packager.py",
+    "tools/gfx100ii-sd-card.rs",
     "requirements.txt",
     "recipes/gfx100ii_v250_slot2.json",
     "src/aarch64.py",

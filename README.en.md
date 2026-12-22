@@ -110,91 +110,32 @@ This repository distributes **source code and recipes only** — zero vendor bin
 | **[GFX ETERNA 55 Updater](https://www.fujifilm-x.com/global/support/download/firmware/cameras/gfx-eterna-55/)** (`GXUP0009.DAT`) | Only builds containing **Open Gate** (`full` / `r3` / `og-24p` / `all`); skipped for non-Open-Gate combinations | **v1.20**: `342af015a4dc0d301f3aa45fb6402b910b2221bf0bfe3c0192fd1801cda2f3f3`<br>**v1.10**: `d1a28cace1bafba6155dda60063ec55997bc40fae22a77fc32c98e2ee64c7193` |
 
 - Keep the ETERNA file on your computer only — **never** install it on a GFX100 II. Always pass your GFX100 II version (`2.50` or `2.51`) to `--fw-version`.
-- Tools required: **Python 3.10+**, **`clang`** (with AArch64 assembler/compiler), and **Rust `>= 1.88`** (for the external `fujimod` packager and `fraw-tool`).
+- Tools required: **Git**, **Python 3.10+**, **`clang`** (with AArch64 assembler/compiler), and **Rust `>= 1.88` + Cargo** (for the Slot 2 packager and `fraw-tool`).
 
 ### 4-Step Local Build
 
 #### Step 1: Install Python Dependencies
 
+Run the Bash examples from the project root. In PowerShell, use `py -3 -m venv .venv`, activate with `.venv\Scripts\Activate.ps1`, then use `python` and put each command on one line.
+
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+python3 -m pip install -r requirements.txt
 ```
 
 #### Step 2: Build the External Slot 2 Packager (One-Time)
 
-Clone upstream [`justjake/fujimod`](https://github.com/justjake/fujimod) (verified compatible with commit `98e18fe`, GPL-2.0-only, not bundled here) outside `open-gfx100ii`, save the 56-line wrapper below as `fujimod/crates/recovery/src/bin/gfx100ii-sd-card.rs`, and compile:
-
-<details>
-<summary>Show <code>fujimod/crates/recovery/src/bin/gfx100ii-sd-card.rs</code> (56 lines)</summary>
-
-```rust
-use fujimod_recovery::ram_patch::RamPatches;
-use fujimod_recovery::{Recipe, StartupOptions, StartupStop};
-use std::{env, fs, path::PathBuf};
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<String> = env::args().skip(1).collect();
-    if args.len() < 4 || args[0] != "sd-boot-v1-startup" {
-        return Err(
-            "Usage: gfx100ii-sd-card sd-boot-v1-startup <recipe.json> <GXUP0006.DAT> <out_dir> [--ram-patches <file>]"
-                .into(),
-        );
-    }
-    let recipe_path = &args[1];
-    let dat_path = &args[2];
-    let out_dir = PathBuf::from(&args[3]);
-    let mut ram_patches_path: Option<PathBuf> = None;
-    let mut i = 4;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--ram-patches" => {
-                i += 1;
-                ram_patches_path = Some(PathBuf::from(
-                    args.get(i).ok_or("missing --ram-patches path")?,
-                ));
-            }
-            other => return Err(format!("unknown flag: {other}").into()),
-        }
-        i += 1;
-    }
-
-    let recipe: Recipe = serde_json::from_str(&fs::read_to_string(recipe_path)?)?;
-    let source = fs::read(dat_path)?;
-    let options = StartupOptions {
-        stop: StartupStop::Continue,
-        ..StartupOptions::default()
-    };
-    let files = if let Some(patches_path) = &ram_patches_path {
-        let patches = RamPatches::read(patches_path)?;
-        recipe.build_startup_with_ram_patches(&source, options, &patches)?
-    } else {
-        recipe.build_startup_with_options(&source, options)?
-    };
-
-    if out_dir.exists() {
-        return Err(format!("output directory already exists: {}", out_dir.display()).into());
-    }
-    fs::create_dir_all(&out_dir)?;
-    for file in files
-        .into_iter()
-        .filter(|f| !f.name.eq_ignore_ascii_case(&recipe.update_filename))
-    {
-        fs::write(out_dir.join(&file.name), &file.bytes)?;
-    }
-    Ok(())
-}
-```
-
-</details>
+Run this from the `open-gfx100ii` root. The first build needs internet access. You can build the packager without firmware or an SD card.
 
 ```bash
-git clone https://github.com/justjake/fujimod.git
-# Save the wrapper above to fujimod/crates/recovery/src/bin/gfx100ii-sd-card.rs
-cd fujimod
-cargo build --release -p fujimod-recovery --bin gfx100ii-sd-card
+python3 scripts/build_packager.py
 ```
+
+When you see `[PASS] Packager ready`, continue to Step 3. The executable is `build/packager/gfx100ii-sd-card` (with `.exe` on Windows). To check it, run `build/packager/gfx100ii-sd-card --help`.
+
+- The [build script](scripts/build_packager.py) fetches [openfugaku-tools at 98e18fe](https://github.com/openfugaku/openfugaku-tools/commit/98e18fef3ba438b17f2c9bde06bc032f284059a9) into a temporary directory, adds our [Rust wrapper](tools/gfx100ii-sd-card.rs) and builds with Cargo's locked dependencies. No copying or release download is needed. Upstream's `fujimod-sd-card` takes different arguments. Renaming it will not work.
+- Reruns reuse a verified build when the upstream revision, wrapper, host and binary checksum match. If the output directory is occupied or verification fails, run `python3 scripts/build_packager.py --out-dir build/packager-new` and use the printed executable path for `--packager` below.
 
 #### Step 3: Build via Local Desktop UI or CLI
 
@@ -202,7 +143,7 @@ cargo build --release -p fujimod-recovery --bin gfx100ii-sd-card
 
 ```bash
 python3 build.py --ui --port 8765 --firmware-dir firmware --out-dir build \
-  --packager ../fujimod/target/release/gfx100ii-sd-card
+  --packager build/packager/gfx100ii-sd-card
 ```
 
 Open **`http://127.0.0.1:8765/`** in your desktop browser, pick `v2.50` or `v2.51`, toggle any combination of the 6 modules, inspect live Section-4/BSS meters, and build/download your audited Slot 2 `.zip`.
@@ -212,23 +153,23 @@ Open **`http://127.0.0.1:8765/`** in your desktop browser, pick `v2.50` or `v2.5
 ```bash
 # 1. Default 6-in-1 Full Suite (Open Gate + 8K->4K + 180° Shutter + 30 fps Waveform + HDMI 4:3 + RAW-A v1.0)
 python3 build.py --fw-version 2.50 --firmware-dir firmware --out-dir build \
-  --sd-card --packager ../fujimod/target/release/gfx100ii-sd-card --zip
+  --sd-card --packager build/packager/gfx100ii-sd-card --zip
 
 # 2. Daily ProRes-only 5-in-1 (omits raw-a so Open Gate / 4K records stock ProRes/H.265 only, no .FRW)
 python3 build.py --features og-24p,oversampled-4k,shutter-180,fast-waveform,hdmi-4x3 --fw-version 2.50 --firmware-dir firmware --out-dir build \
-  --sd-card --packager ../fujimod/target/release/gfx100ii-sd-card --zip
+  --sd-card --packager build/packager/gfx100ii-sd-card --zip
 
 # 3. Classic R3 4-in-1 Quartet (without RAW-A / HDMI 4:3)
 python3 build.py --target r3 --fw-version 2.50 --firmware-dir firmware --out-dir build \
-  --sd-card --packager ../fujimod/target/release/gfx100ii-sd-card --zip
+  --sd-card --packager build/packager/gfx100ii-sd-card --zip
 
 # 4. Custom subset (pick any of: og-24p, oversampled-4k, shutter-180, fast-waveform, hdmi-4x3, raw-a)
 python3 build.py --features og-24p,shutter-180,hdmi-4x3,raw-a --fw-version 2.50 --firmware-dir firmware --out-dir build \
-  --sd-card --packager ../fujimod/target/release/gfx100ii-sd-card --zip
+  --sd-card --packager build/packager/gfx100ii-sd-card --zip
 
 # 5. Lightweight 4K RAW + 180° Shutter (no ETERNA updater needed)
 python3 build.py --features shutter-180,raw-a --fw-version 2.51 --firmware-dir firmware --out-dir build \
-  --sd-card --packager ../fujimod/target/release/gfx100ii-sd-card --zip
+  --sd-card --packager build/packager/gfx100ii-sd-card --zip
 ```
 
 > **Match Your Firmware Version**: Always match `v2.50` vs `v2.51` to your camera body, and copy `ffboot.bin` and `marble_init.bin` together as a pair from the same build folder.
@@ -315,4 +256,4 @@ GFX_FIRMWARE_DIR=./firmware python3 -m unittest discover -s tests -v
 - **Trademarks**: "FUJIFILM", "GFX", "GFX100 II", "GFX ETERNA", and "Premista" are registered trademarks or **trademark** property of FUJIFILM Corporation and/or its affiliates. "Apple" and "ProRes" are trademarks of Apple Inc.
 - **No Copyrighted Firmware**: Zero vendor binaries or firmware dumps are distributed here; users supply their own official `.DAT` updaters locally.
 - **No Warranty**: Provided **"AS IS"**, **without warranty of any kind**. Even with **RAM-only** Slot 2 boot, modifying camera runtime behavior carries risk — verify thoroughly before critical shoots.
-- **License**: **GNU General Public License v3.0 (GPL-3.0)** — see [`LICENSE`](./LICENSE). Independent upstream tools such as [`fujimod`](https://github.com/justjake/fujimod) (GPL-2.0) remain under their own licenses.
+- **License**: **GNU General Public License v3.0 (GPL-3.0)** — see [`LICENSE`](./LICENSE). Independent upstream tools such as [`openfugaku-tools`](https://github.com/openfugaku/openfugaku-tools) (GPL-2.0-only) remain under their own licenses.

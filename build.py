@@ -17,11 +17,11 @@ Examples:
   python3 build.py --features og-24p,shutter-180,hdmi-4x3,raw-a --fw-version 2.50 --firmware-dir firmware --out-dir build
 
   # Launch the local desktop sidebar customizer UI (http://127.0.0.1:8765/):
-  python3 build.py --ui --firmware-dir firmware --out-dir build --packager ../fujimod/target/release/gfx100ii-sd-card
+  python3 build.py --ui --firmware-dir firmware --out-dir build --packager build/packager/gfx100ii-sd-card
 
   # Package verified Slot 2 SD card files + ZIP:
   python3 build.py --fw-version 2.50 --firmware-dir firmware --out-dir build \\
-      --sd-card --packager ../fujimod/target/release/gfx100ii-sd-card --zip
+      --sd-card --packager build/packager/gfx100ii-sd-card --zip
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -81,6 +82,23 @@ def _write_manifest(out_path: Path, words: List[dict]) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+class PackagerError(ValueError):
+    """A requested local packager could not be used."""
+
+
+def _checked_packager(value: Optional[str]) -> Path:
+    hint = ("Run `python3 scripts/build_packager.py` first, then pass "
+            "`--packager build/packager/gfx100ii-sd-card` or the printed executable path.")
+    if not value:
+        raise PackagerError(f"--sd-card requires a packager. {hint}")
+    path = Path(value).expanduser()
+    if os.name == "nt" and not path.suffix and not path.is_file():
+        path = path.with_suffix(".exe")
+    if not path.is_file() or not os.access(path, os.X_OK):
+        raise PackagerError(f"Packager missing or not executable: {path}. {hint}")
+    return path
+
+
 def run_build(args: argparse.Namespace) -> dict:
     if not __debug__:
         raise RuntimeError("Build checks require Python without -O or PYTHONOPTIMIZE")
@@ -100,12 +118,14 @@ def run_build(args: argparse.Namespace) -> dict:
         print(json.dumps(b, ensure_ascii=False, indent=2))
         return b
 
+    # Check the requested tool before loading firmware or starting a manifest-only UI.
+    packager = _checked_packager(args.packager) if args.sd_card or (args.ui and args.packager) else None
     if args.ui:
         run_ui_server(
             port=args.port,
             firmware_dir=Path(args.firmware_dir),
             out_dir=Path(args.out_dir),
-            packager=Path(args.packager) if args.packager else None,
+            packager=packager,
             recipe_path=Path(args.recipe) if args.recipe else None,
             eterna_dat=Path(args.eterna_dat) if args.eterna_dat else None,
         )
@@ -181,15 +201,14 @@ def run_build(args: argparse.Namespace) -> dict:
             "budget": composed["budget"],
         }
         if args.sd_card:
-            if not args.packager:
-                raise ValueError("--sd-card requires `--packager /path/to/gfx100ii-sd-card` (built from fujimod).")
+            assert packager is not None
             recipe_path = Path(args.recipe).resolve() if args.recipe else DEFAULT_RECIPE_V250
             recipe_bytes = None if args.recipe else derive_slot2_recipe(recipe_path, gfx, fw_ver)
             sd_out = out_dir / f"sd-card-custom-{slug}-{tag}"
             zip_name = f"gfx100ii_custom_{slug}_{tag}_slot2.zip" if args.zip else None
             print(f"[build] Packaging & auditing Slot 2 SD card for custom `{slug}` (v{fw_ver})...")
             receipt["sd_card"] = package_slot2_sd_card(
-                packager=Path(args.packager).resolve(),
+                packager=packager.resolve(),
                 recipe=recipe_path,
                 carrier_dat=gfx.dat_path,
                 patch_json=manifest_path,
@@ -323,8 +342,7 @@ def run_build(args: argparse.Namespace) -> dict:
     receipt["manifests"] = manifests
 
     if args.sd_card:
-        if not args.packager:
-            raise ValueError("--sd-card requires `--packager /path/to/gfx100ii-sd-card` (built from fujimod).")
+        assert packager is not None
         sd_target = DEFAULT_TARGET if target == "all" else target
         patch_path = Path(manifests[sd_target]["path"])
         recipe_path = Path(args.recipe).resolve() if args.recipe else DEFAULT_RECIPE_V250
@@ -333,7 +351,7 @@ def run_build(args: argparse.Namespace) -> dict:
         zip_name = f"gfx100ii_{sd_target}_{tag}_slot2.zip" if args.zip else None
         print(f"[build] Packaging & auditing Slot 2 SD card for `{sd_target}` (v{fw_ver})...")
         sd_receipt = package_slot2_sd_card(
-            packager=Path(args.packager).resolve(),
+            packager=packager.resolve(),
             recipe=recipe_path,
             carrier_dat=gfx.dat_path,
             patch_json=patch_path,
@@ -391,7 +409,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--no-cache", action="store_true", help="Disable unpacked stream cache under <out-dir>/cache.")
     p.add_argument("--sd-card", action="store_true", help="Package Slot 2 SD card files via external fujimod packager.")
-    p.add_argument("--packager", type=str, default=None, help="Path to fujimod-compatible SD card packager binary.")
+    p.add_argument("--packager", type=str, default=None, help="Slot 2 executable built by python3 scripts/build_packager.py.")
     p.add_argument("--recipe", type=str, default=None, help="Path to Slot 2 boot recipe JSON (default: recipes/gfx100ii_v250_slot2.json).")
     p.add_argument("--zip", action="store_true", help="Also emit a verified ZIP archive alongside the SD card folder.")
     p.add_argument("--list", action="store_true", help="Print the available modular catalog and presets as JSON.")
@@ -406,7 +424,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
-    run_build(args)
+    try:
+        run_build(args)
+    except PackagerError as exc:
+        parser.error(str(exc))
     return 0
 
 

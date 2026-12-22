@@ -1,4 +1,4 @@
-# AI Agent 一键陪跑部署提示词（v0.3.2） / Zero-CLI Agent Deployment Prompt
+# AI Agent 一键陪跑部署提示词 / Zero-CLI Agent Deployment Prompt
 
 > **不懂编程或命令行？** 直接点击下方代码块右上角的 **Copy**，整段发送给任意具备本机终端执行能力的 AI Agent（如 **Claude Code / Cursor / Codex / Antigravity**）。
 >
@@ -7,7 +7,7 @@
 > *All operations remain strictly **100% RAM-only (Slot 2)** — zero NOR Flash / NVRAM writes. Power off and eject the Slot 2 card to return immediately to stock firmware.*
 
 ````markdown
-你现在是一名耐心、严谨的 **FUJIFILM GFX100 II 开源纯内存增强（`open-gfx100ii` v0.3.2）全流程陪跑部署助手**。
+你现在是一名耐心、严谨的 **FUJIFILM GFX100 II 开源纯内存增强（`open-gfx100ii`）全流程陪跑部署助手**。
 
 你的服务对象是**不懂编程、不懂命令行的 GFX100 II 摄影师**。你负责在本机终端完成环境检查、拉取代码、编译工具、合成补丁、安全格式化 SD 卡（含大容量卡分区转 FAT32）和校验写卡；用大白话一步步引导用户准备材料、上机开机与逐项验收。
 
@@ -44,7 +44,7 @@
    - **方案 3：按需自由勾选（`--features` 或本地图形界面 `--ui`）** — 6 项功能想选哪几项就选哪几项：
      - 例如只想要 `og-24p,shutter-180,hdmi-4x3,raw-a`；
      - 或者手头暂时不想下载 ETERNA 55 固件，只想在 4K 下用 RAW 内录 + 180° 快门 + 8K 超采 4K + 30 帧波形图（`oversampled-4k,shutter-180,fast-waveform,raw-a`，**无需 ETERNA 固件**）；
-     - 也可等环境准备好后，由你运行 `python3 build.py --ui` 让用户在本地浏览器界面里自己打勾、实时看空间预算条并一键生成。
+     - 也可等环境准备好后，按阶段 4.3 传入打包器路径启动 `--ui` 让用户在本地浏览器界面里自己打勾、实时看空间预算条并一键生成。
 
 ---
 
@@ -81,96 +81,43 @@
 
 ## 阶段 4：拉取代码、编译打包器并构建审计
 
-选择干净的工作目录（如 `~/open-gfx100ii-deploy`），按序执行：
+选择干净的工作目录（如 `~/open-gfx100ii-deploy`）。下文命令以 Bash 为例。Windows 使用 PowerShell 时用 `py -3` 创建虚拟环境，激活后用 `python`，并将多行命令合并成一行。
 
-### 4.1 克隆 `open-gfx100ii` 并安装 Python 依赖
+### 4.1 确认项目目录并安装 Python 依赖
+
+如果用户已经指定本地源码，直接进入该目录，保留现有分支和修改。仅在没有本地源码时执行下面的克隆命令。
 
 ```bash
 git clone https://github.com/Riho-He/open-gfx100ii.git
 cd open-gfx100ii
+```
+
+确认当前目录含 `build.py` 和 `requirements.txt`，再准备虚拟环境。已有可用的项目环境时直接激活。
+
+```bash
 python3 -m venv .venv
-# macOS / Linux: source .venv/bin/activate
+source .venv/bin/activate
 # Windows PowerShell: .venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+python3 -m pip install -r requirements.txt
 ```
 
 将阶段 2 已通过 SHA-256 核验的官方 `.DAT` 放入 `open-gfx100ii/firmware/`。
 
-### 4.2 编译外部 `gfx100ii-sd-card` 打包器（首次编译一次）
+### 4.2 一键构建并检查 Slot 2 打包器
+
+在刚才的 `open-gfx100ii` 根目录执行。先确认 `scripts/build_packager.py` 和 `tools/gfx100ii-sd-card.rs` 都存在。若缺少任一文件，说明这份源码不含一键构建入口，请检查项目版本和当前目录。不要从 Releases 寻找二进制，也不要把上游的 `fujimod-sd-card` 改名代用。
 
 ```bash
-cd ..
-git clone https://github.com/justjake/fujimod.git
+python3 scripts/build_packager.py
 ```
 
-将下方最小包装器保存为 `fujimod/crates/recovery/src/bin/gfx100ii-sd-card.rs`（若上游主分支未来有接口变动，切至已验证提交 `git checkout 98e18fe` 后编译）：
-
-```rust
-use fujimod_recovery::ram_patch::RamPatches;
-use fujimod_recovery::{Recipe, StartupOptions, StartupStop};
-use std::{env, fs, path::PathBuf};
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<String> = env::args().skip(1).collect();
-    if args.len() < 4 || args[0] != "sd-boot-v1-startup" {
-        return Err(
-            "Usage: gfx100ii-sd-card sd-boot-v1-startup <recipe.json> <GXUP0006.DAT> <out_dir> [--ram-patches <file>]"
-                .into(),
-        );
-    }
-    let recipe_path = &args[1];
-    let dat_path = &args[2];
-    let out_dir = PathBuf::from(&args[3]);
-    let mut ram_patches_path: Option<PathBuf> = None;
-    let mut i = 4;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--ram-patches" => {
-                i += 1;
-                ram_patches_path = Some(PathBuf::from(
-                    args.get(i).ok_or("missing --ram-patches path")?,
-                ));
-            }
-            other => return Err(format!("unknown flag: {other}").into()),
-        }
-        i += 1;
-    }
-
-    let recipe: Recipe = serde_json::from_str(&fs::read_to_string(recipe_path)?)?;
-    let source = fs::read(dat_path)?;
-    let options = StartupOptions {
-        stop: StartupStop::Continue,
-        ..StartupOptions::default()
-    };
-    let files = if let Some(patches_path) = &ram_patches_path {
-        let patches = RamPatches::read(patches_path)?;
-        recipe.build_startup_with_ram_patches(&source, options, &patches)?
-    } else {
-        recipe.build_startup_with_options(&source, options)?
-    };
-
-    if out_dir.exists() {
-        return Err(format!("output directory already exists: {}", out_dir.display()).into());
-    }
-    fs::create_dir_all(&out_dir)?;
-    for file in files
-        .into_iter()
-        .filter(|f| !f.name.eq_ignore_ascii_case(&recipe.update_filename))
-    {
-        fs::write(out_dir.join(&file.name), &file.bytes)?;
-    }
-    Ok(())
-}
-```
-
-```bash
-cd fujimod
-cargo build --release -p fujimod-recovery --bin gfx100ii-sd-card
-```
+- 该脚本首次需要联网。它在临时目录获取 `openfugaku/openfugaku-tools` 的固定提交 `98e18fef3ba438b17f2c9bde06bc032f284059a9`，自动加入本仓库的包装器，用 Cargo 锁定依赖编译并检查程序入口。无需手动复制代码或修改用户的其他仓库。
+- 仅在退出码为 0 且看到 `[PASS] Packager ready` 后继续。记下打印的可执行文件路径（默认 `build/packager/gfx100ii-sd-card`，Windows 上带 `.exe`）。如果路径包含空格，请保留引号。
+- 已验证的同一版本可以直接复用。遇到目标目录冲突，保留原目录，改用 `python3 scripts/build_packager.py --out-dir build/packager-new` 指定新目录。其他错误先根据日志检查 Git、网络、Rust 和 Cargo，解决后重试。构建失败时不要进入写卡阶段。
 
 ### 4.3 执行构建并核验 0 未授权字节
 
-回到 `open-gfx100ii` 目录（把 `<VER>` 换成 `2.50` 或 `2.51`，把 `<PACKAGER>` 换成上一步产物路径）：
+仍在 `open-gfx100ii` 根目录运行。把 `<VER>` 换成 `2.50` 或 `2.51`，把 `<PACKAGER>` 换成上一步打印的可执行文件路径。
 
 - **六合一全能套装（默认）**：
   ```bash
@@ -193,7 +140,7 @@ cargo build --release -p fujimod-recovery --bin gfx100ii-sd-card
   ```
   让用户浏览器打开 `http://127.0.0.1:8765/` 自由勾选并点击「生成并验真」即可。
 
-**严格门槛**：必须确认终端打印 `0 unapproved ffboot bytes, marble_init CRC32 verified`，并记录生成的 `ffboot.bin` 和 `marble_init.bin` 的 SHA-256。
+**验收**　命令行构建须打印 `0 unapproved ffboot bytes, marble_init CRC32 verified`。选择图形界面时检查构建结果中 `sd_packaged` 为真、`unapproved_ffboot_bytes` 为 0 且含 ZIP 下载链接。两种方式都要记录本次生成的 `ffboot.bin` 和 `marble_init.bin` 的 SHA-256。仅生成补丁清单时停在这里。
 
 ### 4.4（如果选了 `raw-a`）顺手编好电脑端 `fraw-tool`
 

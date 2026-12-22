@@ -116,89 +116,30 @@
 
 ### 本地构建 4 步（支持图形勾选界面 & 命令行）
 
-所需工具：**Python 3.10+**、**`clang`**（支持 AArch64 汇编：macOS 运行 `xcode-select --install`，Linux 运行 `sudo apt install clang`，Windows 安装 LLVM 或用 WSL2）、**Rust `>= 1.88`**（编译外部 SD 打包器与 `fraw-tool` 时需要）。
+所需工具：**Git**、**Python 3.10+**、**`clang`**（支持 AArch64 汇编：macOS 运行 `xcode-select --install`，Linux 运行 `sudo apt install clang`，Windows 安装 LLVM 或用 WSL2）、**Rust `>= 1.88` + Cargo**（编译外部 SD 打包器与 `fraw-tool` 时需要）。
 
 #### 第 1 步：安装 Python 依赖
+
+以下示例在项目根目录用 Bash 运行。PowerShell 下先用 `py -3 -m venv .venv` 创建环境，运行 `.venv\Scripts\Activate.ps1` 激活，后续用 `python` 并把每条命令写在一行。
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+python3 -m pip install -r requirements.txt
 ```
 
-#### 第 2 步：编译外部 Slot 2 打包器（首次做一次即可）
+#### 第 2 步：一键编译 Slot 2 打包器
 
-在 `open-gfx100ii` 目录外克隆上游 [`justjake/fujimod`](https://github.com/justjake/fujimod)（已验证兼容提交 `98e18fe`，GPL-2.0-only，未内置于本仓库），保存下方 56 行最小包装器为 `fujimod/crates/recovery/src/bin/gfx100ii-sd-card.rs`，然后编译：
-
-<details>
-<summary>展开查看 <code>fujimod/crates/recovery/src/bin/gfx100ii-sd-card.rs</code> 完整源码（56 行）</summary>
-
-```rust
-use fujimod_recovery::ram_patch::RamPatches;
-use fujimod_recovery::{Recipe, StartupOptions, StartupStop};
-use std::{env, fs, path::PathBuf};
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args: Vec<String> = env::args().skip(1).collect();
-    if args.len() < 4 || args[0] != "sd-boot-v1-startup" {
-        return Err(
-            "Usage: gfx100ii-sd-card sd-boot-v1-startup <recipe.json> <GXUP0006.DAT> <out_dir> [--ram-patches <file>]"
-                .into(),
-        );
-    }
-    let recipe_path = &args[1];
-    let dat_path = &args[2];
-    let out_dir = PathBuf::from(&args[3]);
-    let mut ram_patches_path: Option<PathBuf> = None;
-    let mut i = 4;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--ram-patches" => {
-                i += 1;
-                ram_patches_path = Some(PathBuf::from(
-                    args.get(i).ok_or("missing --ram-patches path")?,
-                ));
-            }
-            other => return Err(format!("unknown flag: {other}").into()),
-        }
-        i += 1;
-    }
-
-    let recipe: Recipe = serde_json::from_str(&fs::read_to_string(recipe_path)?)?;
-    let source = fs::read(dat_path)?;
-    let options = StartupOptions {
-        stop: StartupStop::Continue,
-        ..StartupOptions::default()
-    };
-    let files = if let Some(patches_path) = &ram_patches_path {
-        let patches = RamPatches::read(patches_path)?;
-        recipe.build_startup_with_ram_patches(&source, options, &patches)?
-    } else {
-        recipe.build_startup_with_options(&source, options)?
-    };
-
-    if out_dir.exists() {
-        return Err(format!("output directory already exists: {}", out_dir.display()).into());
-    }
-    fs::create_dir_all(&out_dir)?;
-    for file in files
-        .into_iter()
-        .filter(|f| !f.name.eq_ignore_ascii_case(&recipe.update_filename))
-    {
-        fs::write(out_dir.join(&file.name), &file.bytes)?;
-    }
-    Ok(())
-}
-```
-
-</details>
+在 `open-gfx100ii` 根目录运行下面的命令。首次编译需要联网，打包器本身不需要固件或存储卡。
 
 ```bash
-git clone https://github.com/justjake/fujimod.git
-# 保存上方源码至 fujimod/crates/recovery/src/bin/gfx100ii-sd-card.rs
-cd fujimod
-cargo build --release -p fujimod-recovery --bin gfx100ii-sd-card
+python3 scripts/build_packager.py
 ```
+
+看到 `[PASS] Packager ready` 后直接进入第 3 步。默认产物为 `build/packager/gfx100ii-sd-card`，Windows 上带 `.exe`。可用 `build/packager/gfx100ii-sd-card --help` 检查程序入口。
+
+- [构建脚本](scripts/build_packager.py)在临时目录获取 [openfugaku-tools 固定版本 98e18fe](https://github.com/openfugaku/openfugaku-tools/commit/98e18fef3ba438b17f2c9bde06bc032f284059a9)，加入本项目的 [Rust 包装器](tools/gfx100ii-sd-card.rs)，用 Cargo 锁定的依赖编译。无需手动复制源码或下载预编译程序。上游的 `fujimod-sd-card` 接受不同的参数，不能改名代用。
+- 再次运行时，脚本会核对上游版本、包装器源码、平台和产物校验值，匹配时直接复用。若目标目录已被占用或校验失败，改用 `python3 scripts/build_packager.py --out-dir build/packager-new`，并把下面的 `--packager` 参数改为新打印的文件路径。
 
 #### 第 3 步：生成启动卡文件（图形界面勾选 或 命令行一键打包）
 
@@ -206,7 +147,7 @@ cargo build --release -p fujimod-recovery --bin gfx100ii-sd-card
 
 ```bash
 python3 build.py --ui --port 8765 --firmware-dir firmware --out-dir build \
-  --packager ../fujimod/target/release/gfx100ii-sd-card
+  --packager build/packager/gfx100ii-sd-card
 ```
 
 启动后在电脑浏览器打开 **`http://127.0.0.1:8765/`**，左侧选择 `v2.50` 或 `v2.51`、自由勾选任意模块（或选 presets 预设），实时查看机身字节预算条，一键生成、验真并下载专属 Slot 2 `.zip`。
@@ -216,24 +157,24 @@ python3 build.py --ui --port 8765 --firmware-dir firmware --out-dir build \
 ```bash
 # 1. 默认：六合一全能套装（Open Gate + 8K→4K + 180° 快门 + 30 帧波形图 + HDMI 4:3 + RAW-A v1.0）
 python3 build.py --fw-version 2.50 --firmware-dir firmware --out-dir build \
-  --sd-card --packager ../fujimod/target/release/gfx100ii-sd-card --zip
+  --sd-card --packager build/packager/gfx100ii-sd-card --zip
 # （v2.51 机身把 2.50 改成 2.51 即可）
 
 # 2. 日常纯 ProRes 五合一（不含 RAW-A，适合平时只想拍纯 Open Gate ProRes / H.265、不写 .FRW 的用户）
 python3 build.py --features og-24p,oversampled-4k,shutter-180,fast-waveform,hdmi-4x3 --fw-version 2.50 --firmware-dir firmware --out-dir build \
-  --sd-card --packager ../fujimod/target/release/gfx100ii-sd-card --zip
+  --sd-card --packager build/packager/gfx100ii-sd-card --zip
 
 # 3. 经典 R3 四合一（不含 RAW-A 与 HDMI 4:3）
 python3 build.py --target r3 --fw-version 2.50 --firmware-dir firmware --out-dir build \
-  --sd-card --packager ../fujimod/target/release/gfx100ii-sd-card --zip
+  --sd-card --packager build/packager/gfx100ii-sd-card --zip
 
 # 4. 任意自由组合（6 个模块随意挑：og-24p / oversampled-4k / shutter-180 / fast-waveform / hdmi-4x3 / raw-a）
 python3 build.py --features og-24p,shutter-180,hdmi-4x3,raw-a --fw-version 2.50 --firmware-dir firmware --out-dir build \
-  --sd-card --packager ../fujimod/target/release/gfx100ii-sd-card --zip
+  --sd-card --packager build/packager/gfx100ii-sd-card --zip
 
 # 5. 仅 4K RAW + 180° 快门（无需 ETERNA 55 固件）
 python3 build.py --features shutter-180,raw-a --fw-version 2.51 --firmware-dir firmware --out-dir build \
-  --sd-card --packager ../fujimod/target/release/gfx100ii-sd-card --zip
+  --sd-card --packager build/packager/gfx100ii-sd-card --zip
 ```
 
 构建器会自动校验 `ffboot.bin`（`0` 未授权差异字节）和 `marble_init.bin`（CRC32），并输出成对启动文件 `ffboot.bin` 与 `marble_init.bin`。
@@ -387,4 +328,4 @@ GFX_FIRMWARE_DIR=./firmware python3 -m unittest discover -s tests -v
 - **商标声明（Trademarks）**："FUJIFILM"、"GFX"、"GFX100 II"、"GFX ETERNA" 与 "Premista" 为 FUJIFILM Corporation 及其关联公司的注册商标或商标；"Apple" 与 "ProRes" 为 Apple Inc. 的商标（registered trademarks or **trademark** property of their respective owners），仅作技术互操作性描述引用。
 - **零版权固件承诺**：本仓库不托管也不分发任何受版权保护的原厂固件二进制、固件差分或内存转储；所有补丁均由用户基于自备官方固件在本地实时合成。
 - **免责声明（No Warranty）**：本软件按“现状”（"AS IS"）提供，不附带任何明示或暗示的担保（without **warranty** of any kind）。即便采用纯内存（**RAM-only**）Slot 2 启动，修改相机运行时行为仍存在风险；正式拍摄前请务必核对固件版本与电量并充分实测。
-- **开源协议**：采用 **GNU General Public License v3.0 (GPL-3.0)** 许可协议（详见 [`LICENSE`](./LICENSE)）。[`fujimod`](https://github.com/justjake/fujimod)（GPL-2.0）等独立上游工具未打包在本仓库内，遵循其各自协议。
+- **开源协议**：采用 **GNU General Public License v3.0 (GPL-3.0)** 许可协议（详见 [`LICENSE`](./LICENSE)）。[`openfugaku-tools`](https://github.com/openfugaku/openfugaku-tools)（GPL-2.0-only）等独立上游工具未打包在本仓库内，遵循其各自协议。

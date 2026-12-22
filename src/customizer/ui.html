@@ -560,7 +560,7 @@ function renderTelemetry() {
 
   const liveStr = b.live_selected.join(",") || "<features>";
   const pkgFlag = state.catalog.packager_ready
-    ? " --sd-card --packager ../fujimod/target/release/gfx100ii-sd-card --zip"
+    ? ` --sd-card --packager ${state.catalog.packager_arg} --zip`
     : "";
   document.getElementById("cli-cmd").textContent =
     `python3 build.py --fw-version ${state.fw} --features ${liveStr} --firmware-dir firmware --out-dir build${pkgFlag}`;
