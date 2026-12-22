@@ -7,7 +7,8 @@
 //!      differs by more than `t` sigma; the dropped area is widened (dilated) so faint texture next to
 //!      visible motion is never averaged, and a neighbour frame is skipped entirely when more than `gfrac`
 //!      of the picture moved (pans, cuts).
-//!   2. A small edge-preserving bilateral filter in the same variance-stabilised domain.
+//!   2. Overlapping 4x4 DCTs with a common attenuation per frequency across the four planes.
+//!      Strong motion or an inflated noise estimate reduces the spatial strength.
 //!
 //! The noise model (variance = rn^2 + kg * signal, in container DN) is measured from the clip itself by
 //! `estimate_noise`, so the strength follows ISO automatically.
@@ -44,8 +45,7 @@ pub struct NrParams {
     pub t: f32,
     pub dilate_radius: usize,
     pub gfrac: f32,
-    pub sigma_color: f32,
-    pub sigma_space: f32,
+    pub spatial_strength: f32,
     /// Align each neighbour frame to the centre frame by a global sub-pixel shift before comparing.
     pub align: bool,
     /// Residual misalignment (plane pixels) that is tolerated at edges instead of being called motion.
@@ -89,8 +89,7 @@ impl NrMode {
             t: 4.5,
             dilate_radius: 16,
             gfrac: 0.15,
-            sigma_color: 0.45,
-            sigma_space: 1.5,
+            spatial_strength: 1.2,
             align: true,
             edge_tol: 0.1,
         };
@@ -99,7 +98,7 @@ impl NrMode {
             NrMode::Standard => Some(base),
             NrMode::Strong => Some(NrParams {
                 radius: 4,
-                sigma_color: 0.6,
+                spatial_strength: 1.5,
                 ..base
             }),
         }
@@ -159,7 +158,7 @@ fn exp_neg(tab: &[f32], a: f32) -> f32 {
     tab[i] + (tab[i + 1] - tab[i]) * r
 }
 
-/// Per-thread scratch buffers (about 28 bytes per photosite).
+/// Per-thread scratch buffers (about 32 bytes per photosite).
 pub struct Workspace {
     pw: usize,
     ph: usize,
@@ -343,7 +342,7 @@ fn bilin(img: &[f32], w: usize, h: usize, x: f32, y: f32) -> f32 {
 }
 
 /// Global translation of `sj` relative to `sc` (both 5x5 block sums of a variance-stabilised plane):
-/// returns (dx, dy) such that sj(x + dx, y + dy) ~ sc(x, y). Two Lucas-Kanade steps on every 2nd pixel.
+/// returns (dx, dy) such that sj(x + dx, y + dy) ~ sc(x, y). Three Lucas-Kanade steps on every 2nd pixel.
 fn estimate_shift(sc: &[f32], sj: &[f32], w: usize, h: usize) -> (f32, f32) {
     let (mut dx, mut dy) = (0f32, 0f32);
     for _ in 0..3 {
@@ -369,6 +368,13 @@ fn estimate_shift(sc: &[f32], sj: &[f32], w: usize, h: usize) -> (f32, f32) {
                 x += 2;
             }
             y += 2;
+        }
+        // In a featureless field a centred difference of two 5x5 sums
+        // contains 20 unshared, unit-variance samples divided by two.
+        // Its expected energy is 5 per axis. Do not align to noise.
+        let samples = w.saturating_sub(16).div_ceil(2) * h.saturating_sub(16).div_ceil(2);
+        if a11 + a22 <= 10.0 * samples as f64 {
+            return (0.0, 0.0);
         }
         let det = a11 * a22 - a12 * a12;
         if det.abs() < 1e-6 * (a11 * a22).max(1e-12) {
@@ -647,70 +653,137 @@ pub fn denoise(
         }
     }
 
-    // Spatial: bilateral in the variance-stabilised domain, circular window of radius round(1.5 * sigma_space).
-    let radius = ((p.sigma_space * 1.5).round() as isize).max(1);
-    let mut taps: Vec<(isize, isize, f32)> = Vec::new();
-    for dy in -radius..=radius {
-        for dx in -radius..=radius {
-            let r2 = (dy * dy + dx * dx) as f32;
-            if r2.sqrt() > radius as f32 || (dy == 0 && dx == 0) {
-                continue;
-            }
-            taps.push((dy, dx, (-r2 / (2.0 * p.sigma_space * p.sigma_space)).exp()));
+    // Reuse temporal scratch after the last neighbour. m holds a noise
+    // variance proxy from the sum of accepted weights, including the centre.
+    let support = ((frames.len() - dropped) as f32 / frames.len() as f32).max(0.5);
+    let strength = p.spatial_strength * support.min(spatial_noise_cap(&ws.vc, pw, ph));
+    for pi in 0..4 {
+        for i in 0..n {
+            ws.dv[pi][i] = vst(ws.num[pi][i] / ws.den[pi][i], nm);
+            ws.m[pi][i] = 1.0 / ws.den[pi][i];
         }
     }
-    let inv_sc2 = 1.0 / (2.0 * p.sigma_color * p.sigma_color);
-    let spatial = p.sigma_color > 0.0;
-    let r = radius as usize;
-
-    for pi in 0..4 {
-        let (oy, ox) = offs[pi];
-        {
-            let (num, den) = (&ws.num[pi], &ws.den[pi]);
-            let v = &mut ws.dv[pi];
-            for i in 0..n {
-                v[i] = vst(num[i] / den[i], nm);
-            }
-        }
-        let v = &ws.dv[pi];
-        let tab = &ws.exp_tab;
+    // The temporal sums are no longer needed. Reusing num leaves the warp
+    // buffers untouched on a static shot.
+    joint_dct(ws, strength);
+    for (pi, (oy, ox)) in offs.into_iter().enumerate() {
         for y in 0..ph {
-            let obase = (2 * y + oy) * width + ox;
-            let interior_y = y >= r && y + r < ph;
             for x in 0..pw {
-                let c = v[y * pw + x];
-                let res = if !spatial {
-                    c
-                } else {
-                    let mut s = c;
-                    let mut wsum = 1.0f32;
-                    if interior_y && x >= r && x + r < pw {
-                        for &(dy, dx, wsp) in &taps {
-                            let q =
-                                v[((y as isize + dy) as usize) * pw + (x as isize + dx) as usize];
-                            let d = q - c;
-                            let wgt = wsp * exp_neg(tab, d * d * inv_sc2);
-                            s += wgt * q;
-                            wsum += wgt;
-                        }
-                    } else {
-                        for &(dy, dx, wsp) in &taps {
-                            let yy = reflect(y as isize + dy, ph);
-                            let xx = reflect(x as isize + dx, pw);
-                            let q = v[yy * pw + xx];
-                            let d = q - c;
-                            let wgt = wsp * exp_neg(tab, d * d * inv_sc2);
-                            s += wgt * q;
-                            wsum += wgt;
-                        }
-                    }
-                    s / wsum
-                };
-                out[obase + 2 * x] = ivst(res, nm);
+                let i = y * pw + x;
+                let value = ws.num[pi][i] / f32::from(ws.cnt[i]);
+                out[(2 * y + oy) * width + 2 * x + ox] = ivst(value, nm);
             }
         }
     }
     (dropped, gated_px)
+}
+
+// In a fast pan, differences between consecutive frames can greatly overestimate
+// sensor noise. On a VST plane the diagonal 2x2 Haar detail (unit norm) should
+// have noise power near one. Clip edges and allow headroom for quantization.
+// This check may only reduce spatial filtering. It never changes the encoder.
+fn spatial_noise_cap(planes: &[Vec<f32>; 4], w: usize, h: usize) -> f32 {
+    let mut power = 0.0f64;
+    let mut count = 0usize;
+    for plane in planes {
+        for y in (0..h - 1).step_by(4) {
+            for x in (0..w - 1).step_by(4) {
+                let i = y * w + x;
+                let d = (plane[i] - plane[i + 1]) - (plane[i + w] - plane[i + w + 1]);
+                power += f64::from((0.25 * d * d).min(4.0));
+                count += 1;
+            }
+        }
+    }
+    (1.5 * power / count as f64).min(1.0) as f32
+}
+
+// Orthonormal DCT-II and its transpose. C and S are cos(pi/8)/sqrt(2)
+// and sin(pi/8)/sqrt(2). Unit normalization keeps noise power comparable.
+#[inline(always)]
+fn dct4<const INVERSE: bool>([a, b, c, d]: [f32; 4]) -> [f32; 4] {
+    const C: f32 = 0.6532815;
+    const S: f32 = 0.27059805;
+    if INVERSE {
+        let l = (a + c) * 0.5;
+        let h = (a - c) * 0.5;
+        let u = C * b + S * d;
+        let v = S * b - C * d;
+        [l + u, h + v, h - v, l - u]
+    } else {
+        let l = a + d;
+        let h = b + c;
+        let u = a - d;
+        let v = b - c;
+        [(l + h) * 0.5, C * u + S * v, (l - h) * 0.5, S * u - C * v]
+    }
+}
+
+#[inline(always)]
+fn dct_tile<const INVERSE: bool>(a: &mut [f32; 16]) {
+    for i in [0, 4, 8, 12] {
+        let row = dct4::<INVERSE>([a[i], a[i + 1], a[i + 2], a[i + 3]]);
+        a[i..i + 4].copy_from_slice(&row);
+    }
+    for i in 0..4 {
+        let col = dct4::<INVERSE>([a[i], a[i + 4], a[i + 8], a[i + 12]]);
+        for j in 0..4 {
+            a[i + 4 * j] = col[j];
+        }
+    }
+}
+
+// Overlap 4x4 tiles by half their width. At an odd plane edge, slide
+// the last tile back one site and count the actual contributions.
+// Only the shrinkage factor is shared. Never mix R, G1, G2 or B values.
+fn joint_dct(ws: &mut Workspace, strength: f32) {
+    let (w, h) = (ws.pw, ws.ph);
+    debug_assert!(w >= 4 && h >= 4);
+    for plane in &mut ws.num {
+        plane.fill(0.0);
+    }
+    ws.cnt.fill(0);
+    for y in (0..h - 2).step_by(2) {
+        let y = y.min(h - 4);
+        for x in (0..w - 2).step_by(2) {
+            let x = x.min(w - 4);
+            let mut tile = [[0.0f32; 16]; 4];
+            let mut total = 0.0;
+            for (pi, band) in tile.iter_mut().enumerate() {
+                let mut noise = 0.0;
+                for j in 0..4 {
+                    let k = (y + j) * w + x;
+                    band[4 * j..4 * j + 4].copy_from_slice(&ws.dv[pi][k..k + 4]);
+                    for l in 0..4 {
+                        noise += ws.m[pi][k + l];
+                    }
+                }
+                total += noise * (strength / 16.0);
+                dct_tile::<false>(band);
+            }
+            // Keep each plane's DC. Use all four measurements of each AC
+            // frequency to distinguish repeatable structure from noise.
+            for k in 1..16 {
+                let power: f32 = tile.iter().map(|band| band[k] * band[k]).sum();
+                let gain = (1.0 - total / power.max(1e-12)).max(0.0);
+                for band in &mut tile {
+                    band[k] *= gain;
+                }
+            }
+            for (pi, band) in tile.iter_mut().enumerate() {
+                dct_tile::<true>(band);
+                for j in 0..4 {
+                    let k = (y + j) * w + x;
+                    for l in 0..4 {
+                        ws.num[pi][k + l] += band[4 * j + l];
+                        if pi == 0 {
+                            ws.cnt[k + l] += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Estimate the clip's noise model from pairs of consecutive frames.
@@ -966,6 +1039,106 @@ impl Encoding {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dct_roundtrips_each_basis_and_preserves_energy() {
+        for pos in 0..16 {
+            let mut a = [0.0f32; 16];
+            a[pos] = 1.0;
+            let input = a;
+            dct_tile::<false>(&mut a);
+            assert!((a.iter().map(|v| v * v).sum::<f32>() - 1.0).abs() < 1e-5);
+            dct_tile::<true>(&mut a);
+            for (x, y) in a.iter().zip(input) {
+                assert!((x - y).abs() < 1e-5);
+            }
+        }
+    }
+
+    #[test]
+    fn tile_overlap_covers_odd_planes_and_keeps_colours_separate() {
+        for (w, h) in [(4, 4), (5, 7), (8, 9), (9, 6), (17, 19)] {
+            let mut ws = Workspace::new(2 * w, 2 * h);
+            for pi in 0..4 {
+                ws.dv[pi].fill(50.0 * (pi + 1) as f32);
+                ws.m[pi].fill(1.0);
+            }
+            for i in 0..w * h {
+                ws.dv[0][i] += (i % 13) as f32;
+            }
+            for strength in [1.5, 0.0, 1.2] {
+                joint_dct(&mut ws, strength);
+                for i in 0..w * h {
+                    assert!((1..=9).contains(&ws.cnt[i]));
+                    for pi in 0..4 {
+                        let result = ws.num[pi][i] / f32::from(ws.cnt[i]);
+                        assert!(result.is_finite());
+                        if pi != 0 || strength == 0.0 {
+                            assert!((result - ws.dv[pi][i]).abs() < 0.0001);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn spatial_cap_ignores_a_smooth_gradient_and_never_amplifies_noise() {
+        let mut ws = Workspace::new(30, 34);
+        for plane in &mut ws.vc {
+            for (i, v) in plane.iter_mut().enumerate() {
+                *v = i as f32 * 0.5;
+            }
+        }
+        assert_eq!(spatial_noise_cap(&ws.vc, 15, 17), 0.0);
+        for plane in &mut ws.vc {
+            for (i, v) in plane.iter_mut().enumerate() {
+                *v += (i % 2) as f32 * 2.0;
+            }
+        }
+        assert_eq!(spatial_noise_cap(&ws.vc, 15, 17), 1.0);
+    }
+
+    #[test]
+    fn standard_denoises_without_erasing_a_weak_periodic_signal() {
+        let (w, h) = (128, 96);
+        let mut state = 1567u32;
+        let frames: Vec<Vec<u8>> = (0..7)
+            .map(|_| {
+                let mut raw = Vec::with_capacity(w * h * 2);
+                for i in 0..w * h {
+                    state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                    let noise = [-1i16, 0, 0, 1][(state >> 30) as usize];
+                    let value = 288 + ((i % 4) / 2) as i16 + noise;
+                    raw.extend_from_slice(&value.to_le_bytes());
+                }
+                raw
+            })
+            .collect();
+        let views: Vec<_> = frames.iter().map(Vec::as_slice).collect();
+        let mut ws = Workspace::new(w, h);
+        let mut out = vec![0.0; w * h];
+        denoise(
+            &mut ws,
+            &views,
+            3,
+            w,
+            h,
+            [256; 4],
+            NoiseModel::DEFAULT,
+            &NrMode::Standard.params().unwrap(),
+            &mut out,
+        );
+        let mut error = 0.0;
+        let mut contrast = 0.0;
+        for (i, &v) in out.iter().enumerate() {
+            let bit = ((i % 4) / 2) as f32;
+            error += (v - 32.0 - bit).powi(2);
+            contrast += (v - 32.0) * (2.0 * bit - 1.0);
+        }
+        assert!((error / out.len() as f32).sqrt() < 0.35);
+        assert!(2.0 * contrast / out.len() as f32 > 0.75);
+    }
 
     #[test]
     fn working_set_scales_with_image_size() {
