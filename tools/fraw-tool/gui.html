@@ -1,8 +1,8 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh">
 <head>
 <meta charset="utf-8">
-<title>fraw-tool · RAW 批量转码台</title>
+<title data-i18n="title"></title>
 <style>
 :root {
   --bg-chassis: #131416;
@@ -26,7 +26,7 @@
 }
 * { box-sizing: border-box; }
 html, body {
-  margin: 0; padding: 0; height: 100%; min-width: 1160px;
+  margin: 0; padding: 0; height: 100%; min-width: 980px;
   background: var(--bg-chassis); color: var(--ink);
   font-family: var(--sans); font-size: 14px; line-height: 1.5;
   -webkit-font-smoothing: antialiased;
@@ -42,6 +42,11 @@ html, body {
 .brand { padding: 2px 6px 14px; border-bottom: 1px solid var(--border); }
 .brand-title { font-size: 16px; font-weight: 650; letter-spacing: -0.01em; color: var(--ink); }
 .brand-sub { margin-top: 3px; font-size: 12px; color: var(--ink-dim); }
+.lang-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 6px 14px; border-bottom: 1px solid var(--border); }
+.lang-row label { font-size: 11px; font-weight: 600; color: var(--ink-dim); white-space: nowrap; }
+.lang-row select { flex: 1; max-width: 150px; }
+.seg-title { margin: 12px 0 5px; font-size: 11px; font-weight: 600; color: var(--ink-dim); }
+.seg-note { margin-top: 5px; font-size: 10.5px; line-height: 1.45; color: var(--ink-dim); }
 .side-group { display: flex; flex-direction: column; gap: 6px; }
 .side-heading {
   font-size: 11px; font-weight: 600; color: var(--ink-dim);
@@ -88,10 +93,10 @@ html, body {
 }
 .engine-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 
-.main { flex: 1; overflow-y: auto; padding: 22px 26px; }
+.main { min-width: 0; flex: 1; overflow-y: auto; padding: 22px 26px; }
 .view { display: none; }
 .view.active { display: block; }
-.workbench { display: grid; grid-template-columns: minmax(520px, 1fr) 412px; gap: 22px; align-items: start; }
+.workbench { display: grid; grid-template-columns: minmax(0, 1fr) 412px; gap: 22px; align-items: start; }
 
 .path-bar {
   display: grid; grid-template-columns: 76px 1fr auto auto; gap: 8px; align-items: center;
@@ -136,7 +141,7 @@ html, body {
 }
 .clip-card.selected { border-color: var(--amber); background: rgba(216,155,60,0.05); }
 .clip-card.active-preview { box-shadow: inset 3px 0 0 var(--amber); }
-.clip-top { display: grid; grid-template-columns: 20px 1fr auto; gap: 10px; align-items: start; }
+.clip-top { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 10px; align-items: start; }
 .clip-chk { margin-top: 3px; width: 16px; height: 16px; accent-color: var(--amber); cursor: pointer; }
 .clip-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .clip-name { font-family: var(--mono); font-size: 13.5px; font-weight: 700; color: var(--ink); }
@@ -152,7 +157,7 @@ html, body {
   font-variant-numeric: tabular-nums;
 }
 .clip-pair {
-  display: grid; grid-template-columns: 64px 1fr auto; gap: 8px; align-items: center;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center;
   padding-left: 30px;
 }
 .pair-lbl { font-size: 11.5px; color: var(--ink-dim); }
@@ -173,7 +178,7 @@ html, body {
 
 .preview-box {
   background: var(--bg-inset); border: 1px solid var(--border); border-radius: 5px;
-  aspect-ratio: 4 / 3; display: flex; align-items: center; justify-content: center;
+  height: clamp(135px, calc(100vh - 784px), 282px); display: flex; align-items: center; justify-content: center;
   overflow: hidden; position: relative;
 }
 .preview-box img { width: 100%; height: 100%; object-fit: contain; display: none; }
@@ -213,6 +218,9 @@ html, body {
 .bar-fill.warn { background: var(--amber); }
 .bar-fill.over { background: var(--coral); }
 
+.cli-details { margin-top: 10px; font-size: 12px; color: var(--ink-mid); }
+.cli-details summary { cursor: pointer; width: fit-content; }
+.cli-details summary:hover { color: var(--ink); }
 .cli-box {
   background: var(--bg-inset); border: 1px solid var(--border); border-radius: 4px;
   padding: 8px 10px; font-family: var(--mono); font-size: 11px; color: var(--ink-mid);
@@ -234,47 +242,75 @@ html, body {
   padding: 14px; font-family: var(--mono); font-size: 12px; color: var(--ink-mid);
   min-height: 360px; max-height: 76vh; overflow: auto; white-space: pre-wrap; margin: 0;
 }
+.clip-name, .clip-meta, .prog-text, .job-banner { overflow-wrap: anywhere; }
+#preview-clip-name { max-width: 53%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.section-bar, .bar-actions, .meter-row, .panel-title { flex-wrap: wrap; }
+.seg-btn:disabled { opacity: .48; cursor: not-allowed; }
+#nr-note { font-size: 11.5px; line-height: 1.5; color: var(--ink-mid); }
+#nr-seg { margin-top: 5px; }
+.text-input, .select-input, .field { min-width: 0; }
+@media (max-width: 1200px) {
+  .sidebar { width: 220px; flex-basis: 220px; padding-inline: 12px; }
+  .main { padding: 16px; }
+  .workbench { grid-template-columns: minmax(0, 1fr) 366px; gap: 14px; }
+  .path-bar { grid-template-columns: 68px minmax(0, 1fr) auto auto; }
+  .clip-pair { padding-left: 0; }
+  .clip-pair .tag { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .prog-fill, .bar-fill { transition: none; }
+}
 </style>
 </head>
 <body>
 <div class="app">
   <aside class="sidebar">
     <div class="brand">
-      <div class="brand-title">fraw-tool 转码台</div>
+      <div class="brand-title" data-i18n="brand"></div>
       <div class="brand-sub">GFX100 II RAW → CinemaDNG</div>
     </div>
 
+    <div class="lang-row">
+      <label for="lang-select" data-i18n="language"></label>
+      <select class="select-input" id="lang-select">
+        <option value="en">English</option>
+        <option value="zh">中文</option>
+        <option value="ko">한국어</option>
+        <option value="ja">日本語</option>
+      </select>
+    </div>
+
     <div class="side-group">
-      <div class="side-heading">工作区</div>
+      <div class="side-heading" data-i18n="workspace"></div>
       <button class="nav-btn active" data-view="queue">
-        <span>素材队列</span>
-        <span class="nav-pill" id="nav-clip-count">0 段</span>
+        <span data-i18n="queue"></span>
+        <span class="nav-pill" id="nav-clip-count" data-i18n="clipCount"></span>
       </button>
       <button class="nav-btn" data-view="logs">
-        <span>转码日志</span>
-        <span class="nav-pill" id="nav-job-pill">待命</span>
+        <span data-i18n="logs"></span>
+        <span class="nav-pill" id="nav-job-pill" data-i18n="idle"></span>
       </button>
     </div>
 
     <div class="side-group">
       <div class="side-heading">
-        <span>已挂载存储卡</span>
-        <button class="mini-link" id="refresh-vol-btn">刷新</button>
+        <span data-i18n="volumes"></span>
+        <button class="mini-link" id="refresh-vol-btn" data-i18n="refresh"></button>
       </div>
       <div id="volume-list"></div>
     </div>
 
     <div class="side-group">
-      <div class="side-heading">快捷预设</div>
-      <button class="preset-btn" id="preset-sof3"><span>达芬奇 SOF3 无损</span><span class="nav-pill">省 ~50%</span></button>
-      <button class="preset-btn" id="preset-raw16"><span>访达兼容 RAW16</span><span class="nav-pill">无压缩</span></button>
-      <button class="preset-btn" id="preset-test24"><span>快速试看 24 帧</span><span class="nav-pill">SOF3</span></button>
+      <div class="side-heading" data-i18n="presets"></div>
+      <button class="preset-btn" id="preset-sof3"><span data-i18n="presetSof3"></span><span class="nav-pill" data-i18n="sof3Size"></span></button>
+      <button class="preset-btn" id="preset-raw16"><span data-i18n="preset16"></span><span class="nav-pill" data-i18n="uncompressed"></span></button>
+      <button class="preset-btn" id="preset-test24"><span data-i18n="test24"></span><span class="nav-pill">SOF3</span></button>
     </div>
 
     <div class="side-footer">
-      <div><span class="engine-dot missing" id="engine-dot"></span><strong id="engine-status" style="color:var(--ink);">检测 fraw-tool...</strong></div>
+      <div><span class="engine-dot missing" id="engine-dot"></span><strong id="engine-status" style="color:var(--ink);" data-i18n="checking"></strong></div>
       <div id="engine-path" style="margin-top:4px; font-family:var(--mono); font-size:10.5px; word-break:break-all;"></div>
-      <button class="engine-btn" id="compile-btn" style="display:none;">一键编译 fraw-tool</button>
+      <button class="engine-btn" id="compile-btn" style="display:none;" data-i18n="compile"></button>
     </div>
   </aside>
 
@@ -283,119 +319,130 @@ html, body {
       <div class="workbench">
         <div>
           <div class="path-bar">
-            <span class="path-label">素材目录</span>
-            <input class="text-input" id="source-dir" placeholder="/Volumes/CFEXPRESS 或本地素材文件夹">
-            <button class="btn" id="pick-src-btn">选择</button>
-            <button class="btn primary" id="scan-btn">扫描</button>
+            <span class="path-label" data-i18n="source"></span>
+            <input class="text-input" id="source-dir" data-placeholder="sourceHint">
+            <button class="btn" id="pick-src-btn" data-i18n="choose"></button>
+            <button class="btn primary" id="scan-btn" data-i18n="scan"></button>
           </div>
           <div class="path-bar">
-            <span class="path-label">输出目录</span>
+            <span class="path-label" data-i18n="output"></span>
             <input class="text-input" id="out-dir" placeholder="./raw_exports">
-            <button class="btn" id="pick-out-btn">选择</button>
-            <button class="btn" id="reveal-out-btn">打开</button>
+            <button class="btn" id="pick-out-btn" data-i18n="chooseOut"></button>
+            <button class="btn" id="reveal-out-btn" data-i18n="open"></button>
           </div>
 
           <div class="section-bar">
-            <h2>待转码 RAW 素材</h2>
+            <h2 data-i18n="clipHeading"></h2>
             <div class="bar-actions">
-              <span class="hint" id="sel-summary">已选 0 / 0 段</span>
-              <button class="btn sm" id="select-all-btn">全选</button>
-              <button class="btn sm" id="select-none-btn">清空</button>
+              <span class="hint" id="sel-summary" data-i18n="selection"></span>
+              <button class="btn sm" id="select-all-btn" data-i18n="all"></button>
+              <button class="btn sm" id="select-none-btn" data-i18n="clear"></button>
             </div>
           </div>
           <div class="clip-list" id="clip-list">
-            <div class="clip-empty">点击左侧 CFexpress 卡或选择素材目录，自动识别 .FRW 与同期 .MOV 音频</div>
+            <div class="clip-empty" data-i18n="sourceEmpty"></div>
           </div>
         </div>
 
         <div class="deck">
           <div class="panel">
             <div class="panel-title">
-              <span>帧画面预览</span>
+              <span data-i18n="previewTitle"></span>
               <span class="hint" id="preview-clip-name">—</span>
             </div>
             <div class="preview-box">
               <img id="preview-img" alt="RAW Frame Preview">
-              <div class="preview-placeholder" id="preview-placeholder">点击左侧素材的「预览」查看画面</div>
+              <div class="preview-placeholder" id="preview-placeholder" data-i18n="previewHint"></div>
             </div>
             <div class="preview-bar">
-              <span>预览帧号</span>
+              <span data-i18n="frameNo"></span>
               <div style="display:flex; gap:6px; align-items:center;">
                 <input class="text-input frame-num" id="preview-frame-input" type="number" min="0" value="0">
-                <button class="btn sm" id="preview-reload-btn">加载</button>
+                <button class="btn sm" id="preview-reload-btn" data-i18n="load"></button>
               </div>
             </div>
           </div>
 
           <div class="panel">
             <div class="panel-title">
-              <span>导出参数</span>
-              <span class="hint">CinemaDNG 1.4+ · 双光源 DCP</span>
+              <span data-i18n="settings"></span>
+              <span class="hint" data-i18n="dcp"></span>
             </div>
             <div class="seg-3" id="comp-seg">
-              <button class="seg-btn active" data-comp="sof3">SOF3 无损<small>推荐 · 省 50%</small></button>
-              <button class="seg-btn" data-comp="raw12">RAW12<small>无压缩 · 省 25%</small></button>
-              <button class="seg-btn" data-comp="raw16">RAW16<small>无压缩 · 访达预览</small></button>
+              <button class="seg-btn active" data-comp="sof3"><span data-i18n="sof3"></span><small data-i18n="sof3Sub"></small></button>
+              <button class="seg-btn" data-comp="raw12">RAW12<small data-i18n="raw12Sub"></small></button>
+              <button class="seg-btn" data-comp="raw16">RAW16<small data-i18n="raw16Sub"></small></button>
             </div>
+
+            <div class="seg-title" id="nr-label" data-i18n="nrTitle"></div>
+            <div class="seg-3" id="nr-seg" role="group" aria-labelledby="nr-label">
+              <button class="seg-btn active" data-nr="off"><span data-i18n="off"></span><small data-i18n="offSub"></small></button>
+              <button class="seg-btn" data-nr="standard"><span data-i18n="standard"></span><small data-i18n="standardSub"></small></button>
+              <button class="seg-btn" data-nr="strong"><span data-i18n="strong"></span><small data-i18n="strongSub"></small></button>
+            </div>
+            <div class="seg-note" id="nr-note" role="status" hidden></div>
 
             <div class="form-grid">
               <div class="field">
-                <label for="opt-wb">白平衡</label>
+                <label for="opt-wb" data-i18n="wb"></label>
                 <select class="select-input" id="opt-wb">
-                  <option value="camera">相机实录 (camera)</option>
-                  <option value="auto">自动白平衡 (auto)</option>
-                  <option value="daylight">日光 5500K</option>
+                  <option value="camera" data-i18n="camera"></option>
+                  <option value="auto" data-i18n="autoWb"></option>
+                  <option value="daylight" data-i18n="daylight"></option>
                   <option value="d65">D65 6500K</option>
-                  <option value="tungsten">钨丝灯 2856K</option>
+                  <option value="tungsten" data-i18n="tungsten"></option>
                 </select>
               </div>
               <div class="field">
-                <label for="opt-pdaf">8K PDAF 修复</label>
+                <label for="opt-pdaf" data-i18n="pdaf"></label>
                 <select class="select-input" id="opt-pdaf">
-                  <option value="auto">自动检测 (auto)</option>
-                  <option value="force">强制修复 (force)</option>
-                  <option value="off">关闭 (off)</option>
+                  <option value="auto" data-i18n="autoPd"></option>
+                  <option value="force" data-i18n="forcePd"></option>
+                  <option value="off" data-i18n="offPd"></option>
                 </select>
               </div>
               <div class="field">
-                <label for="opt-ev">曝光偏移 (EV)</label>
+                <label for="opt-ev" data-i18n="exposure"></label>
                 <input class="text-input" id="opt-ev" type="number" step="0.25" value="0.0">
               </div>
               <div class="field">
-                <label for="opt-threads">并行线程</label>
+                <label for="opt-threads" data-i18n="threads"></label>
                 <input class="text-input" id="opt-threads" type="number" min="1" max="32" value="8">
               </div>
               <div class="field">
-                <label for="opt-start">起始帧 (可选)</label>
+                <label for="opt-start" data-i18n="start"></label>
                 <input class="text-input" id="opt-start" type="number" min="0" value="0">
               </div>
               <div class="field">
-                <label for="opt-max">最大帧数 (留空全导)</label>
-                <input class="text-input" id="opt-max" type="number" min="1" placeholder="全部">
+                <label for="opt-max" data-i18n="max"></label>
+                <input class="text-input" id="opt-max" type="number" min="1" data-placeholder="allFrames">
               </div>
             </div>
 
             <label class="chk-row">
               <input type="checkbox" id="opt-crop">
-              <span>裁切光学黑边（--crop-active）</span>
+              <span data-i18n="crop"></span>
             </label>
           </div>
 
           <div class="panel">
             <div class="meter-row">
-              <span style="color:var(--ink-mid); font-weight:600;">预估输出体积 / 目标盘余量</span>
+              <span style="color:var(--ink-mid); font-weight:600;" data-i18n="disk"></span>
               <span class="meter-val" id="disk-val">0.0 GB / —</span>
             </div>
             <div class="bar-track"><div class="bar-fill" id="disk-fill" style="width:0%;"></div></div>
 
-            <div style="margin-top:12px;" class="cli-box">
-              <span id="cli-preview">fraw-tool direct-export ... --compression sof3</span>
-              <button class="btn sm" id="copy-cli-btn">复制</button>
-            </div>
+            <details class="cli-details">
+              <summary data-i18n="command"></summary>
+              <div style="margin-top:8px;" class="cli-box">
+                <span id="cli-preview"></span>
+                <button class="btn sm" id="copy-cli-btn" data-i18n="copy"></button>
+              </div>
+            </details>
 
             <div class="action-row" style="margin-top:12px;">
-              <button class="btn primary export-btn" id="export-btn" disabled>开始批量导出</button>
-              <button class="btn danger" id="cancel-btn" style="display:none;">取消</button>
+              <button class="btn primary export-btn" id="export-btn" disabled data-i18n="export"></button>
+              <button class="btn danger" id="cancel-btn" style="display:none;" data-i18n="cancel"></button>
             </div>
             <div class="job-banner" id="job-banner"></div>
           </div>
@@ -405,21 +452,49 @@ html, body {
 
     <section id="view-logs" class="view">
       <div class="section-bar" style="margin-top:0;">
-        <h2>实时转码日志</h2>
-        <button class="btn sm" id="clear-log-btn">清空</button>
+        <h2 data-i18n="logTitle"></h2>
+        <button class="btn sm" id="clear-log-btn" data-i18n="clearLog"></button>
       </div>
-      <pre class="log-pre" id="log-pre">尚无转码任务。</pre>
+      <pre class="log-pre" id="log-pre" data-i18n="logEmpty"></pre>
     </section>
   </main>
 </div>
 
 <script>
+// A single live document preserves the selection, active job and export settings.
+let messages;
+let language = "zh";
+function t(key, ...args) {
+  return messages[language][key].replace(/\{(\d+)\}/g, (_, i) => args[i]);
+}
+
+function changeLanguage(lang) {
+  language = Object.hasOwn(messages, lang) ? lang : "zh";
+  document.documentElement.lang = language;
+  $("lang-select").value = language;
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    if (el.id === "log-pre" && state.logs.length) return;
+    el.textContent = t(el.dataset.i18n);
+  });
+  document.querySelectorAll("[data-placeholder]").forEach((el) => {
+    el.placeholder = t(el.dataset.placeholder);
+  });
+  $("preview-img").alt = t("previewTitle");
+  $("source-dir").setAttribute("aria-label", t("source"));
+  $("out-dir").setAttribute("aria-label", t("output"));
+  if (state.scanned) renderClips();
+  if (state.previewClip && $("preview-img").style.display === "none") $("preview-placeholder").textContent = t("previewError");
+  if (state.lastJob && !state.activeJobId) showResult(state.lastJob);
+  if (state.activeJobId) $("nav-job-pill").textContent = t("active");
+}
+
 const state = {
   ready: false,
   clips: [],
   movs: [],
   selected: new Set(),
   compression: "sof3",
+  nr: "off",
   previewClip: null,
   diskFreeGb: null,
   activeJobId: null,
@@ -437,13 +512,13 @@ function esc(s) {
 }
 
 function appendLog(line) {
-  const ts = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+  const ts = new Date().toLocaleTimeString(language, { hour12: false });
   state.logs.push(`[${ts}] ${line}`);
   $("log-pre").textContent = state.logs.join("\n");
 }
 
 async function apiGet(url) {
-  const r = await fetch(url);
+  const r = await fetch(url, {headers: {"X-Fraw-Language": language}});
   const d = await r.json();
   if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
   return d;
@@ -452,7 +527,7 @@ async function apiGet(url) {
 async function apiPost(url, body) {
   const r = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "X-Fraw-Language": language },
     body: JSON.stringify(body || {}),
   });
   const d = await r.json();
@@ -468,7 +543,7 @@ function switchView(name) {
 function renderVolumes(vols) {
   const box = $("volume-list");
   if (!vols || !vols.length) {
-    box.innerHTML = '<div class="vol-empty">未检测到外接存储卡</div>';
+    box.innerHTML = `<div class="vol-empty">${t("noCards")}</div>`;
     return;
   }
   box.innerHTML = "";
@@ -487,22 +562,48 @@ function renderVolumes(vols) {
 async function loadStatus() {
   const st = await apiGet("/api/status");
   state.ready = st.fraw_tool_ready;
+  state.supportsNr = st.supports_nr;
   $("engine-dot").className = "engine-dot " + (st.fraw_tool_ready ? "ok" : "missing");
-  $("engine-status").textContent = st.fraw_tool_ready ? "fraw-tool 已就绪" : "fraw-tool 未编译";
-  $("engine-path").textContent = st.fraw_tool_path || (st.cargo_available ? "检测到 Rust cargo，可一键编译" : "请先安装 Rust cargo");
-  $("compile-btn").style.display = st.fraw_tool_ready ? "none" : "block";
+  $("engine-status").textContent = st.fraw_tool_ready ? t("ready") : t("notReady");
+  $("engine-path").textContent = st.fraw_tool_path || (st.cargo_available ? t("canCompile") : t("installRust"));
+  $("compile-btn").style.display = st.fraw_tool_ready && st.supports_nr ? "none" : "block";
   $("compile-btn").disabled = !st.cargo_available || (st.compile && st.compile.running);
-  if (st.compile && st.compile.running) $("compile-btn").textContent = "编译中...";
-  else $("compile-btn").textContent = "一键编译 fraw-tool";
+  if (st.compile && st.compile.running) $("compile-btn").textContent = t("building");
+  else $("compile-btn").textContent = t("compile");
 
   if (!$("source-dir").value && st.default_source) $("source-dir").value = st.default_source;
   if (!$("out-dir").value && st.default_out) $("out-dir").value = st.default_out;
-  if (st.cpu_threads) $("opt-threads").value = String(st.cpu_threads);
+  if (!state.initialized && st.cpu_threads) $("opt-threads").value = String(st.cpu_threads);
+  state.initialized = true;
 
   renderVolumes(st.volumes);
   refreshDisk();
   updateDeck();
   return st;
+}
+
+function setNr(mode) {
+  state.nr = ["standard", "strong"].includes(mode) ? mode : "off";
+  try { sessionStorage.setItem("fraw-nr", state.nr); } catch {}
+  updateDeck();
+}
+
+function updateNr(clips) {
+  const reason = !state.supportsNr ? "nrLegacy"
+    : clips.some((c) => c.format !== "RA5F") ? "nrUnsupported" : null;
+  if (reason && state.nr !== "off") {
+    state.nr = "off";
+    try { sessionStorage.removeItem("fraw-nr"); } catch {}
+  }
+  document.querySelectorAll("#nr-seg .seg-btn").forEach((b) => {
+    const selected = b.dataset.nr === state.nr;
+    b.disabled = !!reason && b.dataset.nr !== "off";
+    b.classList.toggle("active", selected);
+    b.setAttribute("aria-pressed", String(selected));
+  });
+  const note = $("nr-note");
+  note.hidden = !reason && state.nr === "off";
+  note.textContent = reason ? t(reason) : t("nrNote");
 }
 
 async function refreshDisk() {
@@ -523,26 +624,30 @@ function estimateClipOutGb(clip) {
   const maxF = maxRaw ? Math.max(1, parseInt(maxRaw, 10) || 0) : null;
   let f = Math.max(0, (clip.frames || 0) - startF);
   if (maxF !== null) f = Math.min(f, maxF);
-  const isOg = clip.dma_height >= 2800;
-  const is8k = clip.dma_width >= 7800;
-  let mbPerFrame = is8k ? 76.7 : (isOg ? 22.86 : 17.36);
+  if (clip.format === "FRAW_V1") f = clip.frames || 0;
+  let mbPerFrame = 2 * clip.dma_width * clip.dma_height / 1e6;
   if (state.compression === "raw12") mbPerFrame *= 0.75;
   else if (state.compression === "sof3") mbPerFrame *= 0.46;
+  if (state.compression === "sof3" && clip.format !== "FRAW_V1") {
+    if (state.nr === "standard") mbPerFrame *= 1.6;
+    else if (state.nr === "strong") mbPerFrame *= 1.65;
+  }
   return (f * mbPerFrame) / 1000.0;
 }
 
 function updateDeck() {
   const selClips = state.clips.filter((c) => state.selected.has(c.path));
+  updateNr(selClips);
   const totalFrames = selClips.reduce((acc, c) => acc + (c.frames || 0), 0);
-  $("nav-clip-count").textContent = `${state.clips.length} 段`;
-  $("sel-summary").textContent = `已选 ${selClips.length} / ${state.clips.length} 段 · ${totalFrames} 帧`;
+  $("nav-clip-count").textContent = t("count", state.clips.length);
+  $("sel-summary").textContent = t("selected", selClips.length, state.clips.length, totalFrames);
 
   const estGb = selClips.reduce((acc, c) => acc + estimateClipOutGb(c), 0);
   const freeGb = state.diskFreeGb;
   const valEl = $("disk-val");
   const fillEl = $("disk-fill");
   if (freeGb !== null) {
-    valEl.textContent = `${estGb.toFixed(1)} GB / 可用 ${freeGb.toFixed(1)} GB`;
+    valEl.textContent = t("space", estGb.toFixed(1), freeGb.toFixed(1));
     const pct = freeGb > 0 ? Math.min(100, (estGb / freeGb) * 100) : 100;
     fillEl.style.width = pct.toFixed(1) + "%";
     const over = estGb > freeGb * 0.96 && estGb > 0;
@@ -553,35 +658,43 @@ function updateDeck() {
     fillEl.style.width = "0%";
   }
 
-  // CLI preview
+  // Quote file names for Unix shells, including embedded single quotes.
+  const quote = (arg) => "'" + arg.replaceAll("'", "'\\''") + "'";
   const sample = selClips[0] || state.clips[0];
   const srcArg = sample ? sample.path : "/Volumes/CFEXPRESS/G50000.FRW";
-  const outArg = ($("out-dir").value.trim() || "./raw_exports") + "/" + (sample ? sample.stem : "G50000");
-  const parts = ["fraw-tool", (sample && sample.format === "FRAW_V1") ? "export-cdng" : "direct-export", `"${srcArg}"`, "--compression", state.compression];
+  const outArg = ($("out-dir").value.trim() || "./raw_exports") + "/" + (sample ? sample.stem : "G50000")
+    + (state.nr === "off" ? "" : "_NR_" + state.nr);
+  const parts = ["fraw-tool", (sample && sample.format === "FRAW_V1") ? "export-cdng" : "direct-export", quote(srcArg), "--compression", state.compression];
   if (!sample || sample.format !== "FRAW_V1") {
     parts.push("--wb", $("opt-wb").value);
-    if (sample && sample.paired_mov) parts.push("--mov", `"${sample.paired_mov}"`);
+    if (sample) parts.push("--prefix", quote(sample.stem));
+    if (state.nr !== "off") parts.push("--nr", state.nr);
+    if (sample && sample.paired_mov) parts.push("--mov", quote(sample.paired_mov));
   }
   if ($("opt-crop").checked) parts.push("--crop-active");
   if ($("opt-pdaf").value !== "auto") parts.push("--pdaf-repair", $("opt-pdaf").value);
   if (parseFloat($("opt-ev").value || "0") !== 0) parts.push("--baseline-ev", $("opt-ev").value);
   const sf = parseInt($("opt-start").value || "0", 10) || 0;
   const mf = $("opt-max").value.trim();
-  if (sf > 0) parts.push("--start-frame", String(sf));
-  if (mf) parts.push("--max-frames", mf);
-  parts.push("--out", `"${outArg}"`);
+  if (!sample || sample.format !== "FRAW_V1") {
+    if (sf > 0) parts.push("--start-frame", String(sf));
+    if (mf) parts.push("--max-frames", mf);
+  }
+  parts.push("--threads", $("opt-threads").value || "8");
+  parts.push("--out", quote(outArg));
   $("cli-preview").textContent = parts.join(" ");
 
-  const running = Boolean(state.activeJobId);
-  $("export-btn").disabled = running || !state.ready || selClips.length === 0;
-  $("export-btn").textContent = running ? "批量转码进行中..." : `开始批量导出（${selClips.length} 段）`;
-  $("cancel-btn").style.display = running ? "inline-block" : "none";
+  const running = Boolean(state.activeJobId || state.starting);
+  document.querySelectorAll("#nr-seg button").forEach((b) => { if (running) b.disabled = true; });
+  $("export-btn").disabled = running || !state.ready || !$("out-dir").value.trim() || selClips.length === 0;
+  $("export-btn").textContent = running ? t("busy") : t("startExport", selClips.length);
+  $("cancel-btn").style.display = state.activeJobId ? "inline-block" : "none";
 }
 
 function renderClips() {
   const list = $("clip-list");
   if (!state.clips.length) {
-    list.innerHTML = '<div class="clip-empty">当前目录未发现 .FRW 素材文件</div>';
+    list.innerHTML = `<div class="clip-empty">${t("noClips")}</div>`;
     updateDeck();
     return;
   }
@@ -603,6 +716,7 @@ function renderClips() {
     chk.type = "checkbox";
     chk.className = "clip-chk";
     chk.checked = isSel;
+    chk.setAttribute("aria-label", c.name);
     chk.onchange = () => {
       if (chk.checked) state.selected.add(c.path);
       else state.selected.delete(c.path);
@@ -612,29 +726,29 @@ function renderClips() {
     const body = document.createElement("div");
     const tags = [
       `<span class="tag amber">${esc(c.mode_label)}</span>`,
-      `<span class="tag">${c.frames} 帧 · ${c.duration_sec}s</span>`,
+      `<span class="tag">${t("frames", c.frames, c.duration_sec)}</span>`,
       `<span class="tag">${c.gb.toFixed(2)} GB</span>`,
     ];
     if (c.rm6e_frames > 0) tags.push(`<span class="tag jade">RM6E${c.iso_f0 ? " ISO " + c.iso_f0 : ""}</span>`);
-    if (c.warnings > 0) tags.push(`<span class="tag coral">断电残尾 ${c.warnings}</span>`);
-    if (c.inspect_error) tags.push(`<span class="tag coral">解析错误</span>`);
+    if (c.warnings > 0) tags.push(`<span class="tag coral">${t("tail", c.warnings)}</span>`);
+    if (c.inspect_error) tags.push(`<span class="tag coral">${t("parseError")}</span>`);
 
     body.innerHTML = `<div class="clip-head"><span class="clip-name">${esc(c.name)}</span>${tags.join("")}</div>`
-      + `<div class="clip-meta">${c.dma_width}×${c.dma_height} · ${esc(c.format)}${c.meta_path ? " · 伴随 BIN 已匹配" : ""}${c.inspect_error ? " · " + esc(c.inspect_error) : ""}</div>`;
+      + `<div class="clip-meta">${c.dma_width}×${c.dma_height} · ${esc(c.format)}${c.meta_path ? t("binMatched") : ""}${c.inspect_error ? " · " + esc(c.inspect_error) : ""}</div>`;
 
     const acts = document.createElement("div");
     acts.style.display = "flex";
     acts.style.gap = "6px";
     const prevBtn = document.createElement("button");
     prevBtn.className = "btn sm";
-    prevBtn.textContent = "预览";
+    prevBtn.textContent = t("preview");
     prevBtn.onclick = () => loadPreview(c, 0);
     acts.appendChild(prevBtn);
 
     if (c.warnings > 0) {
       const recBtn = document.createElement("button");
       recBtn.className = "btn sm danger";
-      recBtn.textContent = "抢救";
+      recBtn.textContent = t("recover");
       recBtn.onclick = () => recoverClip(c);
       acts.appendChild(recBtn);
     }
@@ -647,12 +761,12 @@ function renderClips() {
     if (c.format !== "FRAW_V1") {
       const pairRow = document.createElement("div");
       pairRow.className = "clip-pair";
-      pairRow.innerHTML = '<span class="pair-lbl">同步音频</span>';
+      pairRow.innerHTML = `<span class="pair-lbl">${t("sync")}</span>`;
       const sel = document.createElement("select");
       sel.className = "select-input";
       const noneOpt = document.createElement("option");
       noneOpt.value = "";
-      noneOpt.textContent = "不混流 .MOV（仅导出 CinemaDNG）";
+      noneOpt.textContent = t("noMov");
       sel.appendChild(noneOpt);
       state.movs.forEach((m) => {
         const opt = document.createElement("option");
@@ -667,7 +781,7 @@ function renderClips() {
       };
       const tagEl = document.createElement("span");
       tagEl.className = "tag" + (c.paired_mov ? " jade" : "");
-      tagEl.textContent = c.paired_mov ? "24-bit WAV" : "无音频";
+      tagEl.textContent = c.paired_mov ? "24-bit WAV" : t("noAudio");
       pairRow.appendChild(sel);
       pairRow.appendChild(tagEl);
       card.appendChild(pairRow);
@@ -679,10 +793,10 @@ function renderClips() {
       const pct = jit.status === "done" ? 100 : Math.min(100, (jit.done_frames / exp) * 100);
       const pw = document.createElement("div");
       pw.className = "prog-wrap";
-      const labelMap = { queued: "排队中", running: "转码中", done: "已完成", failed: "失败", cancelled: "已取消" };
+      const labelMap = { queued: t("queued"), running: t("running"), done: t("done"), failed: t("failed"), cancelled: t("cancelled") };
       const extra = jit.status === "done"
-        ? `${(jit.output_bytes / 1e6).toFixed(1)} MB · ${jit.elapsed_sec}s`
-        : (jit.error ? jit.error : `${jit.done_frames} / ${jit.expected_frames} 帧`);
+        ? `${jit.out_dir.split(/[\\/]/).pop()} · ${(jit.output_bytes / 1e6).toFixed(1)} MB · ${jit.elapsed_sec}s`
+        : (jit.error ? jit.error : t("progress", jit.done_frames, jit.expected_frames));
       pw.innerHTML = `<div class="prog-track"><div class="prog-fill ${esc(jit.status)}" style="width:${pct.toFixed(1)}%"></div></div>`
         + `<div class="prog-text"><span>${labelMap[jit.status] || jit.status}</span><span>${esc(extra)}</span></div>`;
       card.appendChild(pw);
@@ -697,22 +811,36 @@ async function scanSource() {
   const dir = $("source-dir").value.trim();
   if (!dir) return;
   $("scan-btn").disabled = true;
-  $("scan-btn").textContent = "扫描中...";
+  $("scan-btn").textContent = t("scanning");
   try {
     const res = await apiPost("/api/scan", { source_dir: dir });
+    state.scanned = true;
     state.clips = res.clips || [];
     state.movs = res.mov_candidates || [];
     state.selected = new Set(state.clips.filter((c) => !c.inspect_error).map((c) => c.path));
     state.lastJob = null;
-    appendLog(`扫描完成：${res.source_dir}（发现 ${state.clips.length} 段 RAW，${state.movs.length} 个 .MOV）`);
+    $("job-banner").className = "job-banner";
+    appendLog(t("scanned", res.source_dir, state.clips.length, state.movs.length));
     renderClips();
-    if (state.clips.length > 0 && state.ready) loadPreview(state.clips[0], 0);
+    const first = state.clips.find((c) => !c.inspect_error);
+    if (first && state.ready) {
+      loadPreview(first, 0);
+    } else {
+      state.previewClip = null;
+      const img = $("preview-img");
+      img.onload = img.onerror = null;
+      img.removeAttribute("src");
+      img.style.display = "none";
+      $("preview-clip-name").textContent = "—";
+      $("preview-placeholder").textContent = t("previewHint");
+      $("preview-placeholder").style.display = "block";
+    }
   } catch (err) {
-    appendLog(`扫描失败：${err.message}`);
+    appendLog(t("scanError", err.message));
     alert(err.message);
   } finally {
     $("scan-btn").disabled = false;
-    $("scan-btn").textContent = "扫描";
+    $("scan-btn").textContent = t("scan");
   }
 }
 
@@ -723,7 +851,7 @@ function loadPreview(clip, frameIdx) {
   $("preview-clip-name").textContent = clip.name;
   $("preview-frame-input").value = String(f);
   $("preview-placeholder").style.display = "block";
-  $("preview-placeholder").textContent = "解码预览中...";
+  $("preview-placeholder").textContent = t("decoding");
   $("preview-img").style.display = "none";
   const img = $("preview-img");
   img.onload = () => {
@@ -732,7 +860,7 @@ function loadPreview(clip, frameIdx) {
   };
   img.onerror = () => {
     $("preview-placeholder").style.display = "block";
-    $("preview-placeholder").textContent = "预览解码失败";
+    $("preview-placeholder").textContent = t("previewError");
   };
   img.src = `/api/preview?path=${encodeURIComponent(clip.path)}&frame=${f}&t=${Date.now()}`;
   renderClips();
@@ -741,12 +869,12 @@ function loadPreview(clip, frameIdx) {
 async function recoverClip(clip) {
   const outDir = $("out-dir").value.trim() || "./raw_exports";
   try {
-    appendLog(`开始断电抢救：${clip.name}`);
+    appendLog(t("recovering", clip.name));
     const r = await apiPost("/api/recover", { path: clip.path, out_dir: outDir });
-    appendLog(`抢救完成：${r.recovered_frames} 帧 -> ${r.output}`);
-    alert(`已无损恢复 ${r.recovered_frames} 帧至:\n${r.output}`);
+    appendLog(t("recovered", r.recovered_frames, r.output));
+    alert(t("recoveredTo", r.recovered_frames, r.output));
   } catch (err) {
-    appendLog(`抢救失败：${err.message}`);
+    appendLog(t("recoverError", err.message));
     alert(err.message);
   }
 }
@@ -754,12 +882,14 @@ async function recoverClip(clip) {
 async function startExport() {
   const clips = state.clips.filter((c) => state.selected.has(c.path));
   const outDir = $("out-dir").value.trim();
-  if (!clips.length || !outDir) return;
+  if (state.starting || state.activeJobId || !clips.length || !outDir) return;
+  for (const el of document.querySelectorAll(".form-grid input")) if (!el.reportValidity()) return;
   const maxRaw = $("opt-max").value.trim();
   const body = {
     clips,
     out_dir: outDir,
     compression: state.compression,
+    nr: state.nr,
     wb: $("opt-wb").value,
     pdaf_repair: $("opt-pdaf").value,
     baseline_ev: parseFloat($("opt-ev").value || "0") || 0.0,
@@ -771,15 +901,39 @@ async function startExport() {
   const banner = $("job-banner");
   banner.className = "job-banner";
   try {
+    state.starting = true;
+    updateDeck();
     const res = await apiPost("/api/export", body);
     state.activeJobId = res.job_id;
-    $("nav-job-pill").textContent = "运行中";
-    appendLog(`启动批量任务 #${res.job_id}（${clips.length} 段，${state.compression.toUpperCase()}）`);
+    $("nav-job-pill").textContent = t("active");
+    appendLog(t("jobStarted", res.job_id, clips.length, state.compression.toUpperCase()));
     updateDeck();
     pollJob();
   } catch (err) {
     banner.className = "job-banner show err";
     banner.textContent = err.message;
+  } finally {
+    state.starting = false;
+    updateDeck();
+  }
+}
+
+function showResult(job) {
+  const banner = $("job-banner");
+  const ok = job.status === "done";
+  $("nav-job-pill").textContent = ok ? t("finished") : t(job.status === "cancelled" ? "cancelled" : "failed");
+  banner.className = "job-banner show " + (ok ? "ok" : "err");
+  const mb = (job.total_output_bytes / 1e6).toFixed(1);
+  banner.innerHTML = `<strong>${ok ? t("allDone") : (job.status === "cancelled" ? t("cancelled") : t("errors"))}</strong> · `
+    + t("summary", job.completed_clips, job.items.length, mb, job.elapsed_sec)
+    + `<div style="margin-top:8px;"><button class="btn sm jade" id="open-res-btn">${t("openOutput")}</button></div>`;
+  $("open-res-btn").onclick = () => apiPost("/api/reveal", { path: job.items.length === 1 && ok ? job.items[0].out_dir : job.out_dir });
+  const error = job.error || job.items.find((it) => it.error)?.error;
+  const fallback = job.items.some(({result}) => result?.nr && result.nr !== "off" && !result.nr_noise_measured);
+  if (error || fallback) {
+    const message = document.createElement("p");
+    message.textContent = error || t("nrFallback");
+    banner.prepend(message);
   }
 }
 
@@ -792,15 +946,7 @@ async function pollJob() {
     renderClips();
     if (["done", "done_with_errors", "failed", "cancelled"].includes(job.status)) {
       state.activeJobId = null;
-      const banner = $("job-banner");
-      const ok = job.status === "done";
-      $("nav-job-pill").textContent = ok ? "完成" : job.status;
-      banner.className = "job-banner show " + (ok ? "ok" : "err");
-      const mb = (job.total_output_bytes / 1e6).toFixed(1);
-      banner.innerHTML = `<strong>${ok ? "全部导出完成" : (job.status === "cancelled" ? "已取消" : "部分或全部失败")}</strong> · `
-        + `成功 ${job.completed_clips}/${job.items.length} 段 · 共 ${mb} MB · 耗时 ${job.elapsed_sec}s `
-        + `<div style="margin-top:8px;"><button class="btn sm jade" id="open-res-btn">打开输出目录</button></div>`;
-      $("open-res-btn").onclick = () => apiPost("/api/reveal", { path: job.out_dir });
+      showResult(job);
       refreshDisk();
       updateDeck();
       return;
@@ -808,7 +954,7 @@ async function pollJob() {
     state.jobTimer = setTimeout(pollJob, 400);
   } catch (err) {
     state.activeJobId = null;
-    appendLog(`轮询异常：${err.message}`);
+    appendLog(t("pollError", err.message));
     updateDeck();
   }
 }
@@ -826,6 +972,16 @@ document.querySelectorAll("#comp-seg .seg-btn").forEach((b) => {
   };
 });
 
+document.querySelectorAll("#nr-seg .seg-btn").forEach((b) => {
+  b.onclick = () => setNr(b.dataset.nr);
+});
+
+$("lang-select").onchange = () => {
+  changeLanguage($("lang-select").value);
+  try { localStorage.setItem("fraw-lang", language); } catch {}
+  loadStatus().catch((err) => appendLog(err.message));
+};
+
 ["opt-wb", "opt-pdaf", "opt-ev", "opt-threads", "opt-start", "opt-max", "opt-crop", "out-dir"].forEach((id) => {
   $(id).addEventListener("change", () => {
     if (id === "out-dir") refreshDisk();
@@ -838,11 +994,11 @@ $("refresh-vol-btn").onclick = () => loadStatus();
 $("scan-btn").onclick = () => scanSource();
 $("source-dir").addEventListener("keydown", (e) => { if (e.key === "Enter") scanSource(); });
 $("pick-src-btn").onclick = async () => {
-  const r = await apiPost("/api/pick-folder", { title: "选择 CFexpress 卡或 RAW 素材文件夹" });
+  const r = await apiPost("/api/pick-folder", { title: t("pickSource") });
   if (r.path) { $("source-dir").value = r.path; scanSource(); }
 };
 $("pick-out-btn").onclick = async () => {
-  const r = await apiPost("/api/pick-folder", { title: "选择 CinemaDNG 输出文件夹" });
+  const r = await apiPost("/api/pick-folder", { title: t("pickOut") });
   if (r.path) { $("out-dir").value = r.path; refreshDisk(); }
 };
 $("reveal-out-btn").onclick = () => apiPost("/api/reveal", { path: $("out-dir").value.trim() }).catch(() => {});
@@ -851,8 +1007,8 @@ $("select-none-btn").onclick = () => { state.selected.clear(); renderClips(); };
 $("preview-reload-btn").onclick = () => { if (state.previewClip) loadPreview(state.previewClip, $("preview-frame-input").value); };
 $("copy-cli-btn").onclick = () => {
   navigator.clipboard.writeText($("cli-preview").textContent);
-  $("copy-cli-btn").textContent = "已复制";
-  setTimeout(() => { $("copy-cli-btn").textContent = "复制"; }, 1200);
+  $("copy-cli-btn").textContent = t("copied");
+  setTimeout(() => { $("copy-cli-btn").textContent = t("copy"); }, 1200);
 };
 $("export-btn").onclick = () => startExport();
 $("cancel-btn").onclick = () => { if (state.activeJobId) apiPost(`/api/jobs/${state.activeJobId}/cancel`, {}); };
@@ -860,15 +1016,15 @@ $("clear-log-btn").onclick = () => { state.logs = []; $("log-pre").textContent =
 
 $("compile-btn").onclick = async () => {
   $("compile-btn").disabled = true;
-  $("compile-btn").textContent = "编译中...";
+  $("compile-btn").textContent = t("building");
   try {
     await apiPost("/api/compile", {});
     const poll = setInterval(async () => {
       const st = await loadStatus();
       if (!st.compile || !st.compile.running) {
         clearInterval(poll);
-        if (st.compile && st.compile.ok === false) alert("编译失败:\n" + st.compile.log);
-        else if (st.fraw_tool_ready) appendLog("fraw-tool 编译完成: " + st.fraw_tool_path);
+        if (st.compile && st.compile.ok === false) alert(t("buildFailed") + st.compile.log);
+        else if (st.fraw_tool_ready) appendLog(t("built") + st.fraw_tool_path);
       }
     }, 1000);
   } catch (err) {
@@ -902,9 +1058,19 @@ $("preset-test24").onclick = () => {
   updateDeck();
 };
 
-loadStatus().then((st) => {
-  if (st.default_source) scanSource();
-});
+async function init() {
+  messages = await apiGet("/locales.json");
+  let lang = "zh";
+  try {
+    lang = localStorage.getItem("fraw-lang") || lang;
+    const saved = sessionStorage.getItem("fraw-nr");
+    if (["standard", "strong"].includes(saved)) state.nr = saved;
+  } catch {}
+  changeLanguage(lang);
+  await loadStatus();
+  if ($("source-dir").value.trim()) await scanSource();
+}
+init().catch((err) => { $("engine-status").textContent = err.message; });
 </script>
 </body>
 </html>

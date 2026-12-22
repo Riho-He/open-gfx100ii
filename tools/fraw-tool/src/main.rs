@@ -10,9 +10,11 @@
 //!   - `direct-export <ra5f.frw> -o|--out <out_dir> [--compression raw16|raw12|sof3] [--pdaf-repair auto|force|off]`
 //!       `[--meta O5xxxx.BIN] [--no-auto-meta] [--mov DSCFxxxx.MOV] [--audio-offset-frames N]`
 //!       `[--wb camera|daylight|d65|tungsten|auto|R,G,B] [--baseline-ev F] [--crop-active]`
+//!       `[--nr off|standard|strong]` (RA5F only, default off)
 //!       `[--start-frame N] [--max-frames N] [--prefix NAME] [--threads N]`
 
 mod ljpeg_sof3;
+mod nr;
 
 use std::env;
 use std::fs::{self, File};
@@ -251,7 +253,7 @@ impl FileHeader {
     fn for_ra5f(ft: &Ra5fFooter, fps_num: u32, fps_den: u32) -> Self {
         let w = u32::from(ft.width_px);
         let h = u32::from(ft.height_rows);
-        let (active_rect, default_crop_rect, ob_rect) = if w >= 8000 && h >= 4400 {
+        let (active_rect, default_crop_rect, ob_rect) = if (w >= 8000 && h >= 4440) || (w, h) == (7888, 4440) {
             ([48, 92, 7792, 4348], [104, 106, 7680, 4320], [0, 0, w, 92])
         } else if w >= 3920 && h >= 2900 {
             ([16, 18, 3888, 2880], [24, 0, 3840, 2880], [0, 0, w, 18])
@@ -577,20 +579,28 @@ fn detect_ra5f_rec_bytes(file: &File, file_size: u64, meta_rec_bytes: usize) -> 
             }
         }
     }
-    let scan_len = (file_size as usize).min(24 * 1024 * 1024);
-    let mut blob = vec![0u8; scan_len];
-    read_exact_at(file, &mut blob, 0)?;
-    let mut pos = 0usize;
-    while pos + 64 <= scan_len {
-        if &blob[pos..pos + 4] == b"RA5F" {
-            if let Some(ft) = Ra5fFooter::parse(&blob[pos..pos + 64]) {
-                let clen = ft.copy_len as usize;
-                if ft.crc_ok && (clen == pos || (pos >= 64 && clen + 64 == pos)) {
-                    return Ok(pos + 64);
+    // A CCD 303 frame can exceed 55 MB. Search bounded blocks and include
+    // the next 60 bytes so an aligned footer spanning a block is visible.
+    const BLOCK: usize = 1024 * 1024;
+    let end = file_size.min(64 * 1024 * 1024) as usize;
+    let mut blob = vec![0u8; end.min(BLOCK + 60)];
+    for start in (0..end).step_by(BLOCK) {
+        let len = blob.len().min(end - start);
+        if len < 64 {
+            break;
+        }
+        read_exact_at(file, &mut blob[..len], start as u64)?;
+        for i in (0..=len - 64).step_by(4) {
+            if &blob[i..i + 4] == b"RA5F" {
+                if let Some(ft) = Ra5fFooter::parse(&blob[i..i + 64]) {
+                    let pos = start + i;
+                    let clen = ft.copy_len as usize;
+                    if ft.crc_ok && clen > 0 && (clen == pos || clen + 64 == pos) {
+                        return Ok(pos + 64);
+                    }
                 }
             }
         }
-        pos += 4;
     }
     Err("could not locate valid RA5F commit footer".into())
 }
@@ -633,8 +643,8 @@ fn scan_ra5f_index(file: &File, file_size: u64, rec_bytes: usize) -> Result<Ra5f
         };
         match Ra5fFooter::parse(tail_slice) {
             Some(ft) if ft.crc_ok => {
-                if prev_seq > 0 && ft.frame_seq != prev_seq + 1 {
-                    seq_gaps += u64::from(ft.frame_seq.saturating_sub(prev_seq + 1).max(1));
+                if !frames.is_empty() && prev_seq.checked_add(1) != Some(ft.frame_seq) {
+                    seq_gaps += u64::from(ft.frame_seq.saturating_sub(prev_seq.saturating_add(1)).max(1));
                 }
                 prev_seq = ft.frame_seq;
                 peak_ring_depth = peak_ring_depth.max(ft.ring_depth);
@@ -1021,7 +1031,7 @@ fn write_bwf_wav_24bit(
     let pad = pcm_24le.len() & 1;
     let riff_size = (4 + 8 + bext.len() + 8 + 16 + 8 + pcm_24le.len() + pad) as u32;
 
-    let mut f = BufWriter::new(File::create(path).map_err(|e| format!("create wav: {e}"))?);
+    let mut f = BufWriter::new(new_export_file(path)?);
     f.write_all(b"RIFF")
         .and_then(|_| f.write_all(&riff_size.to_le_bytes()))
         .and_then(|_| f.write_all(b"WAVEbext"))
@@ -1432,6 +1442,7 @@ fn build_cinemadng_header(
     baseline_ev_x100: i32,
     compression: DngCompression,
     exif: Option<&Rm6eExt>,
+    nr_enc: Option<&nr::Encoding>,
 ) -> Vec<u8> {
     let cfa = cfa_bytes(fhdr.cfa_enum);
     let tc = frm.timecode_bcd;
@@ -1490,7 +1501,11 @@ fn build_cinemadng_header(
     entries.push((254, 4, 1, u32v(&[0])));
     entries.push((256, 4, 1, u32v(&[width])));
     entries.push((257, 4, 1, u32v(&[height])));
-    entries.push((258, 3, 1, u16v(&[compression.bits_per_sample()])));
+    let bits_per_sample = match (nr_enc, compression) {
+        (Some(e), DngCompression::Sof3) => u16::from(e.bits),
+        _ => compression.bits_per_sample(),
+    };
+    entries.push((258, 3, 1, u16v(&[bits_per_sample])));
     entries.push((259, 3, 1, u16v(&[compression.tiff_compression()])));
     entries.push((262, 3, 1, u16v(&[32803])));
     if compression == DngCompression::Raw12 {
@@ -1516,8 +1531,18 @@ fn build_cinemadng_header(
     entries.push((50710, 1, 3, vec![0, 1, 2]));
     entries.push((50711, 3, 1, u16v(&[1])));
     entries.push((50713, 3, 2, u16v(&[2, 2])));
-    entries.push((50714, 4, 4, u32v(&frm.black_rggb.map(u32::from))));
-    entries.push((50717, 4, 1, u32v(&[frm.white_level])));
+    if let Some(e) = nr_enc {
+        // Denoised frames: stored values are either 16-bit linear or curve codes mapped by LinearizationTable;
+        // BlackLevel / WhiteLevel describe the linearised values.
+        if let Some(lut) = e.lut.as_ref() {
+            entries.push((50712, 3, lut.len() as u32, u16v(lut)));
+        }
+        entries.push((50714, 4, 4, u32v(&[e.black; 4])));
+        entries.push((50717, 4, 1, u32v(&[e.white])));
+    } else {
+        entries.push((50714, 4, 4, u32v(&frm.black_rggb.map(u32::from))));
+        entries.push((50717, 4, 1, u32v(&[frm.white_level])));
+    }
     entries.push((50718, 5, 2, rat(&[(1, 1), (1, 1)])));
     entries.push((50719, 4, 2, u32v(&crop_orig)));
     entries.push((50720, 4, 2, u32v(&crop_size)));
@@ -1645,6 +1670,7 @@ fn write_cinemadng_file(
     baseline_ev_x100: i32,
     compression: DngCompression,
     exif: Option<&Rm6eExt>,
+    nr_enc: Option<&nr::Encoding>,
     crop_scratch: &mut Vec<u8>,
     encode_scratch: &mut Vec<u8>,
 ) -> Result<usize, String> {
@@ -1688,7 +1714,8 @@ fn write_cinemadng_file(
             encode_scratch.as_slice()
         }
         DngCompression::Sof3 => {
-            ljpeg_sof3::encode_bayer_le16_to_sof3(le16_slice, width as usize, height as usize, 12, encode_scratch)?;
+            let precision = nr_enc.map_or(12, |e| e.bits);
+            ljpeg_sof3::encode_bayer_le16_to_sof3(le16_slice, width as usize, height as usize, precision, encode_scratch)?;
             encode_scratch.as_slice()
         }
     };
@@ -1705,8 +1732,9 @@ fn write_cinemadng_file(
         baseline_ev_x100,
         compression,
         exif,
+        nr_enc,
     );
-    let mut f = File::create(out_path).map_err(|e| format!("create {}: {e}", out_path.display()))?;
+    let mut f = new_export_file(out_path)?;
     f.write_all(&hdr).map_err(|e| format!("write hdr: {e}"))?;
     f.write_all(img_slice).map_err(|e| format!("write img: {e}"))?;
     Ok(hdr.len() + img_slice.len())
@@ -1758,7 +1786,7 @@ fn render_ppm16(fhdr: &FileHeader, frm: &FrameHeader, pixel_le16: &[u8]) -> Vec<
 }
 
 fn write_wav_24bit(path: &Path, pcm: &[u8], sample_rate: u32, channels: u16) -> Result<(), String> {
-    let mut f = BufWriter::new(File::create(path).map_err(|e| format!("{e}"))?);
+    let mut f = BufWriter::new(new_export_file(path)?);
     let byte_rate = sample_rate * u32::from(channels) * 3;
     let block_align = channels * 3;
     let data_len = pcm.len() as u32;
@@ -1911,6 +1939,55 @@ fn cmd_inspect_or_verify_ra5f(cmd: &str, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+// Preflight the batch before writing audio or frames. create_new at write time
+// is still necessary for aliases, dangling symlinks and competing exporters.
+fn check_export_paths(dir: &Path, prefix: &str, seq: impl Iterator<Item = u64>) -> Result<(), String> {
+    if prefix.is_empty() || prefix.contains(['/', '\\']) || prefix == "." || prefix == ".." {
+        return Err("--prefix must be a file name without directory components".into());
+    }
+    let mut seen = std::collections::HashSet::new();
+    for id in seq {
+        if !seen.insert(id) {
+            return Err(format!("duplicate output frame number {id}"));
+        }
+        let path = dir.join(format!("{prefix}_{id:06}.dng"));
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(format!("check {}: {e}", path.display())),
+            Ok(_) => return Err(format!("{} already exists, choose a new output directory", path.display())),
+        }
+    }
+    Ok(())
+}
+
+fn new_export_file(path: &Path) -> Result<File, String> {
+    File::options().write(true).create_new(true).open(path)
+        .map_err(|e| format!("cannot create {}: {e}", path.display()))
+}
+
+impl Ra5fIndex {
+    // The index omits bad footers. Adjacent entries need not be adjacent frames.
+    fn consecutive(&self, i: usize) -> bool {
+        let (slot, a, _) = &self.frames[i];
+        let (next, b, _) = &self.frames[i + 1];
+        slot + 1 == *next && a.frame_seq.checked_add(1) == Some(b.frame_seq)
+            && a.clip_index == b.clip_index && a.ccd_id == b.ccd_id
+            && a.width_px == b.width_px && a.height_rows == b.height_rows
+            && a.stride_bytes == b.stride_bytes
+    }
+
+    fn nr_window(&self, center: usize, radius: usize) -> (usize, usize) {
+        let (mut lo, mut hi) = (center, center);
+        while lo > center.saturating_sub(radius) && self.consecutive(lo - 1) {
+            lo -= 1;
+        }
+        while hi < (center + radius).min(self.frames.len() - 1) && self.consecutive(hi) {
+            hi += 1;
+        }
+        (lo, hi)
+    }
+}
+
 fn cmd_direct_export(args: &[String]) -> Result<(), String> {
     let mut ra5f_path: Option<PathBuf> = None;
     let mut out_dir: Option<PathBuf> = None;
@@ -1927,6 +2004,7 @@ fn cmd_direct_export(args: &[String]) -> Result<(), String> {
     let mut max_frames: Option<usize> = None;
     let mut prefix = String::from("frame");
     let mut threads = thread::available_parallelism().map(|n| n.get().min(8)).unwrap_or(4);
+    let mut nr_mode = nr::NrMode::Off;
 
     let mut i = 2;
     while i < args.len() {
@@ -1937,6 +2015,10 @@ fn cmd_direct_export(args: &[String]) -> Result<(), String> {
             }
             "--compression" if i + 1 < args.len() => {
                 compression = parse_dng_compression(&args[i + 1])?;
+                i += 2;
+            }
+            "--nr" if i + 1 < args.len() => {
+                nr_mode = nr::NrMode::parse(&args[i + 1])?;
                 i += 2;
             }
             "--pdaf-repair" if i + 1 < args.len() => {
@@ -2065,11 +2147,36 @@ fn cmd_direct_export(args: &[String]) -> Result<(), String> {
         return Err(format!("--start-frame {start_frame} >= total valid frames {total_valid}"));
     }
     let end_frame = match max_frames {
-        Some(mf) => (start_frame + mf).min(total_valid),
+        Some(0) => return Err("--max-frames must be positive".into()),
+        Some(mf) => start_frame.saturating_add(mf).min(total_valid),
         None => total_valid,
     };
     let work_frames = &idx.frames[start_frame..end_frame];
+    check_export_paths(&out_d, &prefix, work_frames.iter().map(|(_, f, _)| u64::from(f.frame_seq)))?;
     let fhdr = FileHeader::for_ra5f(&work_frames[0].1, fps_num, fps_den);
+    let (img_w, img_h) = (fhdr.dma_width as usize, fhdr.dma_height as usize);
+    let nr_params = nr_mode.params();
+    let chunk = if nr_params.is_some() { 8 } else { 1 };
+    let mut workers = threads.min(work_frames.len().div_ceil(chunk));
+    if let Some(p) = nr_params {
+        if img_w < 8 || img_h < 8 || img_w % 2 != 0 || img_h % 2 != 0 {
+            return Err("NR requires even Bayer dimensions of at least 8 × 8".into());
+        }
+        workers = workers.min(nr::worker_limit(img_w * img_h, rec_bytes, p.radius)?);
+    }
+    let validate = |ft: &Ra5fFooter| -> Result<(), String> {
+        if ft.width_px as usize != img_w || ft.height_rows as usize != img_h
+            || ft.stride_bytes != fhdr.dma_stride || (ft.stride_bytes as usize) < (img_w * 3).div_ceil(2)
+            || (ft.copy_len as usize) > rec_bytes - 64
+            || (ft.copy_len.saturating_sub(ft.src_lead) as usize) < img_h * ft.stride_bytes as usize
+        {
+            return Err(format!("invalid or inconsistent RA5F geometry at frame {}", ft.frame_seq));
+        }
+        Ok(())
+    };
+    for (_, ft, _) in work_frames {
+        validate(ft)?;
+    }
     let baseline_ev_x100 = (baseline_ev * 100.0).round() as i32;
 
     // Resolve White Balance: WbSpec::Camera uses live per-frame RM6E WB when available, else daylight fallback
@@ -2114,17 +2221,84 @@ fn cmd_direct_export(args: &[String]) -> Result<(), String> {
         )?;
     }
 
-    let workers = threads.min(work_frames.len().max(1));
     let next_idx = AtomicUsize::new(0);
     let total_in_bytes = AtomicUsize::new(0);
     let total_out_bytes = AtomicUsize::new(0);
     let pdaf_repaired_frames = AtomicUsize::new(0);
+    let nr_gated_neighbours = AtomicUsize::new(0);
+    let nr_gated_px = AtomicUsize::new(0);
     let le16_len = fhdr.dma_width as usize * fhdr.dma_height as usize * 2;
+    let all_frames = &idx.frames[..];
+
+    // Reads, unpacks and (for 8K) PDAF-repairs one frame of the clip into `le16`.
+    let load_frame = |abs: usize, rec_buf: &mut Vec<u8>, le16: &mut Vec<u8>| -> Result<bool, String> {
+        let (slot, ref ft, _) = all_frames[abs];
+        validate(ft)?;
+        let off = (slot as u64) * (rec_bytes as u64);
+        read_exact_at(&file, rec_buf, off)?;
+        let lead = ft.src_lead as usize;
+        let copy_len = ft.copy_len as usize;
+        if lead > copy_len || copy_len > rec_bytes {
+            return Err(format!("corrupt lead/copy_len in seq {}", ft.frame_seq));
+        }
+        let payload = &rec_buf[lead..copy_len];
+        unpack_to_le16_into(&fhdr, payload, le16)?;
+        let try_pdaf = match pdaf_repair {
+            PdafRepairMode::Force => true,
+            PdafRepairMode::Auto => fhdr.fw_format_word == 303 || fhdr.dma_width >= 8000,
+            PdafRepairMode::Off => false,
+        };
+        Ok(try_pdaf
+            && ljpeg_sof3::repair_inline_pdaf_8k_le16(
+                le16,
+                img_w,
+                img_h,
+                fhdr.active_rect,
+                pdaf_repair == PdafRepairMode::Force,
+            ))
+    };
+
+    // Noise reduction setup: measure the clip's noise from a few frame pairs, then fix the storage encoding.
+    let black0 = [256u16; 4];
+    let white0 = 4095u32;
+    let mut noise_model = nr::NoiseModel::DEFAULT;
+    let mut noise_measured = false;
+    if nr_params.is_some() {
+        let n_all = all_frames.len();
+        if n_all >= 2 {
+            // Sample the same pairs for a full clip and a seek into it. A bad
+            // footer or a break in the sequence disqualifies that pair.
+            let hi = n_all - 2;
+            let mut picks = vec![0, hi / 3, 2 * hi / 3, hi];
+            picks.dedup();
+            picks.retain(|&i| idx.consecutive(i));
+            let mut rec_buf = vec![0u8; rec_bytes];
+            let mut bufs: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+            for &pk in &picks {
+                let mut a = vec![0u8; le16_len];
+                let mut b = vec![0u8; le16_len];
+                load_frame(pk, &mut rec_buf, &mut a)?;
+                load_frame(pk + 1, &mut rec_buf, &mut b)?;
+                bufs.push((a, b));
+            }
+            let pairs: Vec<(&[u8], &[u8])> = bufs.iter().map(|(a, b)| (a.as_slice(), b.as_slice())).collect();
+            if let Some(m) = nr::estimate_noise(&pairs, img_w, img_h, black0, white0) {
+                noise_model = m;
+                noise_measured = true;
+            }
+        }
+    }
+    let nr_encoding = nr_params.map(|_| match compression {
+        DngCompression::Raw16 => nr::Encoding::linear16(black0[0], white0, noise_model),
+        DngCompression::Raw12 => nr::Encoding::curve(black0[0], white0, noise_model, nr_mode.code_step(), 12, 12),
+        DngCompression::Sof3 => nr::Encoding::curve(black0[0], white0, noise_model, nr_mode.code_step(), 12, 14),
+    });
+    // With noise reduction each worker takes a run of consecutive frames so its neighbour window slides.
+    let nr_neighbours = AtomicUsize::new(0);
 
     thread::scope(|s| -> Result<(), String> {
         let mut handles = Vec::with_capacity(workers);
         for _ in 0..workers {
-            let file_ref = &file;
             let fhdr_ref = &fhdr;
             let work_ref = work_frames;
             let out_ref = &out_d;
@@ -2134,67 +2308,82 @@ fn cmd_direct_export(args: &[String]) -> Result<(), String> {
             let in_ref = &total_in_bytes;
             let out_b_ref = &total_out_bytes;
             let pdaf_ref = &pdaf_repaired_frames;
+            let index = &idx;
+            let neighbours = &nr_neighbours;
+            let gated_ref = &nr_gated_neighbours;
+            let gated_px_ref = &nr_gated_px;
+            let load_ref = &load_frame;
+            let enc_ref = nr_encoding.as_ref();
             handles.push(s.spawn(move || -> Result<(), String> {
                 let mut rec_buf = vec![0u8; rec_bytes];
                 let mut le16_buf = vec![0u8; le16_len];
                 let mut crop_scratch = Vec::new();
                 let mut encode_scratch = Vec::new();
+                let mut ws = nr_params.map(|_| nr::Workspace::new(img_w, img_h));
+                let mut nr_out: Vec<f32> = if nr_params.is_some() { vec![0f32; img_w * img_h] } else { Vec::new() };
+                let mut cache: std::collections::VecDeque<(usize, Vec<u8>, bool)> = std::collections::VecDeque::new();
+                let mut pool: Vec<Vec<u8>> = Vec::new();
                 loop {
-                    let rel = next_ref.fetch_add(1, Ordering::Relaxed);
-                    if rel >= work_ref.len() {
+                    let base = next_ref.fetch_add(chunk, Ordering::Relaxed);
+                    if base >= work_ref.len() {
                         break;
                     }
-                    let (slot, ref ft, ref ext_opt) = work_ref[rel];
-                    let off = (slot as u64) * (rec_bytes as u64);
-                    read_exact_at(file_ref, &mut rec_buf, off)?;
-                    let lead = ft.src_lead as usize;
-                    let copy_len = ft.copy_len as usize;
-                    if lead > copy_len || copy_len > rec_bytes {
-                        return Err(format!("corrupt lead/copy_len in seq {}", ft.frame_seq));
+                    for rel in base..(base + chunk).min(work_ref.len()) {
+                        let (_, ref ft, ref ext_opt) = work_ref[rel];
+                        let abs = start_frame + rel;
+                        if let (Some(p), Some(ws), Some(enc)) = (nr_params.as_ref(), ws.as_mut(), enc_ref) {
+                            let (lo, hi) = index.nr_window(abs, p.radius);
+                            // Each worker only moves forward, including when it skips chunks.
+                            while cache.front().is_some_and(|f| f.0 < lo) {
+                                pool.push(cache.pop_front().unwrap().1);
+                            }
+                            let mut want = cache.back().map_or(lo, |f| f.0 + 1);
+                            while want <= hi {
+                                let mut buf = pool.pop().unwrap_or_else(|| vec![0u8; le16_len]);
+                                let repaired = load_ref(want, &mut rec_buf, &mut buf)?;
+                                cache.push_back((want, buf, repaired));
+                                want += 1;
+                            }
+                            let center = abs - lo;
+                            if cache[center].2 {
+                                pdaf_ref.fetch_add(1, Ordering::Relaxed);
+                            }
+                            neighbours.fetch_add(hi - lo, Ordering::Relaxed);
+                            let frames: Vec<&[u8]> = cache.iter().map(|f| f.1.as_slice()).collect();
+                            let (gated, gated_px) = nr::denoise(ws, &frames, center, img_w, img_h, black0, noise_model, p, &mut nr_out);
+                            gated_ref.fetch_add(gated, Ordering::Relaxed);
+                            gated_px_ref.fetch_add(gated_px, Ordering::Relaxed);
+                            enc.encode(&nr_out, &mut le16_buf);
+                        } else if load_ref(abs, &mut rec_buf, &mut le16_buf)? {
+                            pdaf_ref.fetch_add(1, Ordering::Relaxed);
+                        }
+                        let tc_bcd = match mov_ref {
+                            Some(ma) => ma.timecode_bcd_for_frame(audio_offset_frames + start_frame + rel),
+                            None => 0x0100_0000,
+                        };
+                        let frame_wb = if use_per_frame_camera_wb {
+                            ext_opt.as_ref().and_then(|e| e.wb_q16()).unwrap_or(wb_q16)
+                        } else {
+                            wb_q16
+                        };
+                        let frm = FrameHeader::from_ra5f(ft, frame_wb, tc_bcd);
+                        let fname = format!("{prefix_ref}_{:06}.dng", ft.frame_seq);
+                        let written = write_cinemadng_file(
+                            &out_ref.join(fname),
+                            fhdr_ref,
+                            &frm,
+                            &le16_buf,
+                            crop_active,
+                            baseline_ev_x100,
+                            compression,
+                            ext_opt.as_ref(),
+                            enc_ref,
+                            &mut crop_scratch,
+                            &mut encode_scratch,
+                        )?;
+                        in_ref.fetch_add(rec_bytes, Ordering::Relaxed);
+                        out_b_ref.fetch_add(written, Ordering::Relaxed);
                     }
-                    let payload = &rec_buf[lead..copy_len];
-                    unpack_to_le16_into(fhdr_ref, payload, &mut le16_buf)?;
-                    let try_pdaf = match pdaf_repair {
-                        PdafRepairMode::Force => true,
-                        PdafRepairMode::Auto => fhdr_ref.fw_format_word == 303 || fhdr_ref.dma_width >= 8000,
-                        PdafRepairMode::Off => false,
-                    };
-                    if try_pdaf
-                        && ljpeg_sof3::repair_inline_pdaf_8k_le16(
-                            &mut le16_buf,
-                            fhdr_ref.dma_width as usize,
-                            fhdr_ref.dma_height as usize,
-                            fhdr_ref.active_rect,
-                            pdaf_repair == PdafRepairMode::Force,
-                        )
-                    {
-                        pdaf_ref.fetch_add(1, Ordering::Relaxed);
-                    }
-                    let tc_bcd = match mov_ref {
-                        Some(ma) => ma.timecode_bcd_for_frame(audio_offset_frames + start_frame + rel),
-                        None => 0x0100_0000,
-                    };
-                    let frame_wb = if use_per_frame_camera_wb {
-                        ext_opt.as_ref().and_then(|e| e.wb_q16()).unwrap_or(wb_q16)
-                    } else {
-                        wb_q16
-                    };
-                    let frm = FrameHeader::from_ra5f(ft, frame_wb, tc_bcd);
-                    let fname = format!("{prefix_ref}_{:06}.dng", ft.frame_seq);
-                    let written = write_cinemadng_file(
-                        &out_ref.join(fname),
-                        fhdr_ref,
-                        &frm,
-                        &le16_buf,
-                        crop_active,
-                        baseline_ev_x100,
-                        compression,
-                        ext_opt.as_ref(),
-                        &mut crop_scratch,
-                        &mut encode_scratch,
-                    )?;
-                    in_ref.fetch_add(rec_bytes, Ordering::Relaxed);
-                    out_b_ref.fetch_add(written, Ordering::Relaxed);
                 }
                 Ok(())
             }));
@@ -2218,7 +2407,7 @@ fn cmd_direct_export(args: &[String]) -> Result<(), String> {
         .unwrap_or_default();
 
     println!(
-        "{{\"command\":\"direct-export\",\"ra5f_file\":\"{}\",\"meta_file\":\"{}\",\"out_dir\":\"{}\",\"compression\":\"{}\",\"pdaf_repair\":\"{}\",\"pdaf_repaired_frames\":{},\"frames_exported\":{},\"total_valid_frames\":{},\"rm6e_frames\":{},\"start_frame\":{},\"crc_bad_frames\":{},\"seq_gaps\":{},\"trailing_uncommitted_bytes\":{},\"geometry\":\"{}x{} (stride {})\",\"default_crop\":\"{}x{}\",\"fps\":\"{}/{}\",\"wb_mode\":\"{}\",\"wb_as_shot_neutral\":[{:.6},{:.6},{:.6}],\"baseline_ev\":{:.2},\"color_profile\":\"GFX100II_DUAL_ILLUM_ADOBE_DCP\",\"audio_muxed\":{},\"audio_offset_frames\":{},\"audio_pcm_bytes\":{},\"bwf_wav_bytes\":{},\"tmcd_start_bcd\":\"0x{:08x}\",\"peak_ring_depth\":{},\"warnings\":{},\"output_bytes\":{},\"elapsed_sec\":{:.4},\"input_mb_per_sec\":{:.1},\"output_mb_per_sec\":{:.1},\"threads\":{}}}",
+        "{{\"command\":\"direct-export\",\"ra5f_file\":\"{}\",\"meta_file\":\"{}\",\"out_dir\":\"{}\",\"compression\":\"{}\",\"pdaf_repair\":\"{}\",\"pdaf_repaired_frames\":{},\"frames_exported\":{},\"total_valid_frames\":{},\"rm6e_frames\":{},\"start_frame\":{},\"crc_bad_frames\":{},\"seq_gaps\":{},\"trailing_uncommitted_bytes\":{},\"geometry\":\"{}x{} (stride {})\",\"default_crop\":\"{}x{}\",\"fps\":\"{}/{}\",\"wb_mode\":\"{}\",\"wb_as_shot_neutral\":[{:.6},{:.6},{:.6}],\"baseline_ev\":{:.2},\"color_profile\":\"GFX100II_DUAL_ILLUM_ADOBE_DCP\",\"audio_muxed\":{},\"audio_offset_frames\":{},\"audio_pcm_bytes\":{},\"bwf_wav_bytes\":{},\"tmcd_start_bcd\":\"0x{:08x}\",\"peak_ring_depth\":{},\"warnings\":{},\"output_bytes\":{},\"elapsed_sec\":{:.4},\"input_mb_per_sec\":{:.1},\"output_mb_per_sec\":{:.1},\"threads\":{},\"nr\":\"{}\",\"nr_noise_measured\":{},\"nr_read_noise_dn\":{:.4},\"nr_gain_dn_per_dn\":{:.5},\"nr_code_bits\":{},\"nr_gated_neighbours\":{},\"nr_local_motion_pct\":{:.2}}}",
         json_escape(&ra5f_p.display().to_string()),
         meta_str,
         json_escape(&out_d.display().to_string()),
@@ -2255,7 +2444,15 @@ fn cmd_direct_export(args: &[String]) -> Result<(), String> {
         elapsed,
         in_mb_s,
         out_mb_s,
-        workers
+        workers,
+        if nr_params.is_some() { nr_mode.as_str() } else { "off" },
+        noise_measured,
+        noise_model.rn,
+        noise_model.kg,
+        nr_encoding.as_ref().map_or(0, |e| e.bits),
+        nr_gated_neighbours.load(Ordering::Relaxed),
+        100.0 * nr_gated_px.load(Ordering::Relaxed) as f64
+            / (nr_neighbours.load(Ordering::Relaxed) * (img_w / 2) * (img_h / 2)).max(1) as f64
     );
     Ok(())
 }
@@ -2280,6 +2477,10 @@ fn create_recovery_output(path: &Path) -> Result<BufWriter<File>, String> {
 
 fn run() -> Result<(), String> {
     let args: Vec<String> = env::args().collect();
+    if args.len() == 2 && args[1] == "capabilities" {
+        println!(r#"{{"direct_export_nr":true,"exclusive_export":true}}"#);
+        return Ok(());
+    }
     if args.len() < 3 {
         return Err(
             "Usage: fraw-tool <inspect|verify|recover|preview|export-cdng|direct-export> <inputs...> [options]".into(),
@@ -2459,6 +2660,7 @@ fn run() -> Result<(), String> {
             fs::create_dir_all(&out_d).map_err(|e| format!("{e}"))?;
             let t0 = Instant::now();
             let (fhdr, segs, frames, warnings) = scan_segments(&inputs, true)?;
+            check_export_paths(&out_d, "frame", frames.iter().map(|f| f.header.frame_seq))?;
             let total_payload_bytes: usize = frames.iter().map(|f| f.header.payload_bytes as usize).sum();
             let baseline_ev_x100 = (baseline_ev * 100.0).round() as i32;
 
@@ -2516,6 +2718,7 @@ fn run() -> Result<(), String> {
                                 crop_active,
                                 baseline_ev_x100,
                                 compression,
+                                None,
                                 None,
                                 &mut crop_scratch,
                                 &mut encode_scratch,

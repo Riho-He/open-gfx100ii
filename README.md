@@ -263,6 +263,8 @@ python3 tools/fraw-tool/gui.py --open
 
 启动后自动打开 **`http://127.0.0.1:8766/`**：左侧自动发现已插上的 CFexpress 卡，一键扫描卡内全部 `.FRW` 素材并自动配对同期 `.MOV` 音频与时码、支持逐段帧画面预览、断电残尾一键抢救、实时目标盘空间预算条与进度条，默认勾选 **SOF3 无损压缩** 一键批量导出。
 
+**实验性 RAW 降噪，默认关闭。** 侧栏可切换中文、英文、韩文和日文。右侧显示源帧，降噪在导出时生效。只选 RA5F 素材时可用标准档（最多 7 帧）或强档（最多 9 帧）。建议先试导 24 帧。GUI 会给不同档位分目录，重名时再追加序号。命令行需指定未占用的文件名，已有同名 DNG 或 WAV 会报错。[使用方法和验证边界](tools/fraw-tool/README.md)
+
 **方式 B：命令行直接导出**
 
 ```bash
@@ -280,7 +282,7 @@ cargo build --release --manifest-path tools/fraw-tool/Cargo.toml
   --out ./export_clip01
 ```
 
-- **三种导出压缩格式（`--compression`）**：
+- **关闭降噪时的三种导出格式（`--compression`）**：
   - **`sof3`（推荐，ISO/IEC 10918-1 Lossless JPEG 12-bit）**：100% 数学逐位无损（`MaxAbsDiff = 0`），Open Gate 24P 磁盘占用从 `raw16` 的 ~`32 GB/min` 降至 ~`14–17 GB/min`（省约一半硬盘空间），已验证 DaVinci Resolve Studio 原生零差解码。（注：macOS 访达 / 预览对单 IFD SOF3 缩略图可能不显示预览，拖入达芬奇可正常识别调色。）
   - **`raw12`**：标准 12-bit MSB 无压缩 CinemaDNG（比 `raw16` 省 `25%` 空间）。
   - **`raw16`（默认）**：16-bit LE 无压缩 CinemaDNG，兼容所有第三方看图器与 macOS 预览。

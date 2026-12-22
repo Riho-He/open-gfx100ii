@@ -254,7 +254,9 @@ python3 tools/fraw-tool/gui.py --open
 # or: python3 build.py --raw-ui
 ```
 
-Opens **`http://127.0.0.1:8766/`** in your desktop browser: auto-detects mounted CFexpress cards, scans all `.FRW` clips, auto-pairs companion `.MOV` audio/timecode, renders live sRGB frame previews, checks free disk headroom, recovers truncated power-loss clips, and batch-exports with **SOF3 lossless compression** (~50% smaller, bit-exact).
+Opens **`http://127.0.0.1:8766/`** in your desktop browser: auto-detects mounted CFexpress cards, scans all `.FRW` clips, auto-pairs companion `.MOV` audio/timecode, renders live sRGB frame previews, checks free disk headroom, recovers truncated power-loss clips, and batch-exports with **SOF3 lossless compression** (~50% smaller and bit-exact with NR off).
+
+**Experimental RAW noise reduction defaults to off.** The sidebar offers Chinese, English, Korean and Japanese. The preview shows the source frame. NR runs on export for RA5F-only selections. Try 24 frames first with Standard (up to 7 frames) or Strong (up to 9 frames). The GUI creates separate folders per mode and numbers repeated exports. The CLI refuses existing DNG and WAV destinations. [Usage and validation limits](tools/fraw-tool/README.md)
 
 **Option B: Direct CLI**
 
@@ -272,7 +274,7 @@ cargo build --release --manifest-path tools/fraw-tool/Cargo.toml
   --out ./export_clip01
 ```
 
-- **Compression options (`--compression`)**:
+- **Compression options with NR off (`--compression`)**:
   - **`sof3` (recommended, 12-bit ISO/IEC 10918-1 Lossless JPEG)**: 100% bit-exact (`MaxAbsDiff = 0`), shrinks Open Gate 24P CinemaDNG from ~`32 GB/min` (`raw16`) down to ~`14–17 GB/min` while decoding natively in DaVinci Resolve Studio. *(Note: macOS Finder QuickLook may not preview single-IFD SOF3 DNG thumbnails, while DaVinci Resolve imports them natively.)*
   - **`raw12`**: Uncompressed 12-bit MSB-packed CinemaDNG (`-25%` vs `raw16`).
   - **`raw16` (default)**: Uncompressed 16-bit LE CinemaDNG for maximum viewer/QuickLook compatibility.
