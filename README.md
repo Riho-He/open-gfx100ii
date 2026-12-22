@@ -2,9 +2,9 @@
 
 **简体中文** | [English](./README.en.md) | [更新日志](./CHANGELOG.md) | [AI 一键部署指引](./DEPLOY_PROMPT.md) | [详细规格与实测](./ACHIEVEMENTS.md)
 
-**FUJIFILM GFX100 II 纯内存（Slot 2 RAM-Only）开源视频、RAW 内录与监看增强套装（v0.3.2）。**
+**FUJIFILM GFX100 II 纯内存（Slot 2 RAM-Only）开源视频、RAW 内录与监看增强套装（v0.3.3）。**
 
-> **v0.3.2**　修正 Open Gate 暗场坏点表、4:3 校正中心、光学黑区和原生 GF 镜头参考尺寸，新增三种示波器提速。已完成双版本离线验证，实拍复测待完成。[查看改动与升级范围](./CHANGELOG.md)
+> **v0.3.3**　RAW 恢复工具会保护已有文件，Slot 2 打包器可用一条命令构建。已有 v0.3.2 启动卡可继续使用。[更新日志](./CHANGELOG.md)
 
 - **支持固件**：GFX100 II **`v2.50`** 与 **`v2.51`**（所有模块均支持双版本构建）
 - **完全无损**：100% 运行在易失内存，**绝不写入 NOR Flash 或 NVRAM**；关机拔卡（或普通开机）即瞬间恢复 100% 原厂固件
@@ -193,6 +193,8 @@ python3 build.py --features shutter-180,raw-a --fw-version 2.51 --firmware-dir f
 ## 四、RAW 素材后期导出（`fraw-tool`）
 
 录制完 RAW-A 素材后，把 **Slot 1 CFexpress 卡**插上电脑，使用仓库自带的零依赖 Rust 工具 [`tools/fraw-tool/`](./tools/fraw-tool/) 一键把 `G5xxxx.FRW` 转为标准 **CinemaDNG 序列 + 同步 24-bit/48 kHz BWF WAV**（无需拷贝庞大的中间 `.FRW` 文件，直接流式导出进 DaVinci Resolve 调色）：
+
+> **恢复前请更新转换器。** 在项目根目录运行 `cargo build --release --locked --manifest-path tools/fraw-tool/Cargo.toml`，再重新打开转码台。若恢复目标已存在，请在界面中选择其他输出目录，或在命令行用 `-o` 指定新文件名。
 
 **方式 A：启动本地桌面端一键批量转码台（推荐，免记命令、自动配对音频与实时预览）**
 

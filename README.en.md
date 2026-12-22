@@ -2,9 +2,9 @@
 
 [简体中文](./README.md) | **English** | [Changelog](./CHANGELOG.md) | [AI Guided Setup Prompt (CN)](./DEPLOY_PROMPT.md) | [Specs & Benchmarks](./ACHIEVEMENTS.md)
 
-**Open-source Slot 2 RAM-only video, uncompressed internal Bayer RAW, and monitoring suite for the FUJIFILM GFX100 II (v0.3.2).**
+**Open-source Slot 2 RAM-only video, uncompressed internal Bayer RAW, and monitoring suite for the FUJIFILM GFX100 II (v0.3.3).**
 
-> **v0.3.2**　Updates Open Gate defect correction, 4:3 correction centers, optical-black sampling and native GF lens geometry. Three additional scopes now refresh faster. Offline checks passed on both versions. Camera tests are pending. [Changes and upgrade notes](./CHANGELOG.md)
+> **v0.3.3**　RAW recovery protects existing files. Build the Slot 2 packager with one command. Existing v0.3.2 boot cards still work. [Changelog](./CHANGELOG.md)
 
 - **Supported Firmware**: GFX100 II **`v2.50`** and **`v2.51`** (all modules build for both versions)
 - **100% Reversible**: Runs purely in volatile RAM from SD Slot 2 — **zero writes to NOR Flash or NVRAM**. Power off and remove the card (or boot normally) to return immediately to stock firmware.
@@ -186,6 +186,8 @@ python3 build.py --features shutter-180,raw-a --fw-version 2.51 --firmware-dir f
 ## 4. RAW Post-Production (`fraw-tool`)
 
 Use the zero-dependency Rust converter in [`tools/fraw-tool/`](./tools/fraw-tool/) to stream `.FRW` files directly from your Slot 1 CFexpress card into color-calibrated **CinemaDNG + synced 24-bit/48 kHz BWF WAV** for DaVinci Resolve (0 bytes of intermediate disk copy):
+
+> **Update the converter before recovery.** Run `cargo build --release --locked --manifest-path tools/fraw-tool/Cargo.toml` from the project root, then reopen the GUI. If the destination already exists, choose a different output folder in the GUI or a new filename with `-o` on the command line.
 
 **Option A: Local Desktop Batch Transcode GUI (Recommended — Auto-Pair Audio, Frame Preview & Progress)**
 

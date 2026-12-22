@@ -1,5 +1,46 @@
 # 更新日志 · Changelog
 
+## v0.3.3 — RAW 恢复防覆盖与一键构建打包器 / Safer RAW Recovery & One-Command Packager Build
+
+| 简体中文 | English |
+| --- | --- |
+| **已有 v0.3.2 启动卡？** 可以继续使用，无需重新制卡。本次更新只涉及电脑端工具和文档。 | **Already using a v0.3.2 boot card?** Keep using it. This update changes only the desktop tools and documentation. |
+| **恢复 RAW 素材时保护原文件**　`fraw-tool recover` 只会新建文件。如果目标已存在，或通过硬链接、符号链接指向原素材，程序会停止并提示改用新路径。 | **Protect original RAW footage during recovery.** `fraw-tool recover` only creates new files. If the destination already exists, even as a hard link or symlink to the original, recovery stops and asks for a new path. |
+| **避免重复恢复时互相覆盖**　单个 RA5F 文件和分段 FRAW v1 素材都受保护。两个任务同时写入同一路径时，只有一个能成功创建文件。 | **Prevent collisions between recovery jobs.** This covers single RA5F files and segmented FRAW v1 clips. If two jobs request the same path, only one can create the file. |
+| **一条命令构建 Slot 2 打包器**　脚本自动获取固定版本的上游源码，加入随项目提供的 Rust 包装器，编译并检查 `gfx100ii-sd-card`。省去手动复制代码和查找预编译程序的步骤。 | **Build the Slot 2 packager with one command.** The script fetches a pinned upstream revision, adds the included Rust wrapper, then builds and checks `gfx100ii-sd-card`. No manual copying or binary download is needed. |
+| **简化首次部署**　中英文 README 和 Claude Code 部署指引已同步更新。定制界面显示实际打包器路径。路径无效时，构建工具会提示修复方法。 | **Simpler setup.** Both READMEs and the Claude Code setup guide now use the same workflow. The customizer shows the selected packager path, and the builder explains how to fix an invalid path. |
+
+#### 如何更新 / How to update
+
+在解压后的项目根目录运行所需命令。两项工具可独立更新。
+
+Run the command you need from the extracted project root. You can update each tool independently.
+
+**恢复 RAW 前，重新编译转换器。 / Rebuild the converter before recovering RAW footage.**
+
+```bash
+cargo build --release --locked --manifest-path tools/fraw-tool/Cargo.toml
+```
+
+**制作新启动卡时，先构建打包器。 / To prepare a new boot card, build the packager first.**
+
+```bash
+python3 scripts/build_packager.py
+```
+
+首次构建打包器需要联网、Git、Python 3.10+ 和 Rust 1.88+（含 Cargo）。完成后按 [中文说明](https://github.com/Riho-He/open-gfx100ii/blob/main/README.md) 第 3 步继续。
+
+The first packager build requires internet access, Git, Python 3.10+ and Rust 1.88+ with Cargo. Continue with Step 3 in the [English guide](https://github.com/Riho-He/open-gfx100ii/blob/main/README.en.md).
+
+#### 验证与致谢 / Verification and credits
+
+| 简体中文 | English |
+| --- | --- |
+| macOS 离线验证通过。GFX100 II v2.50 和 v2.51 的六合一配置各生成两个启动文件，均与 v0.3.2 逐字节一致。本次未做实机测试。 | Offline checks passed on macOS. Both boot files from the full six-module build matched v0.3.2 byte for byte on GFX100 II firmware v2.50 and v2.51. No new camera tests were run. |
+| 感谢 [Yuqian-Shi](https://github.com/Riho-He/open-gfx100ii/pull/4) 修复恢复时的覆盖问题，感谢 [xpleasediex](https://github.com/Riho-He/open-gfx100ii/issues/5) 反馈打包器构建困难。 | Thanks to [Yuqian-Shi](https://github.com/Riho-He/open-gfx100ii/pull/4) for the recovery fix and [xpleasediex](https://github.com/Riho-He/open-gfx100ii/issues/5) for reporting the packager setup problem. |
+
+---
+
 ## v0.3.2 — Open Gate Image Quality Fixes & 30 fps All-Scopes Monitoring
 
 *2026-12-21*
