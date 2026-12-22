@@ -4,7 +4,7 @@
 
 **FUJIFILM GFX100 II 纯内存（Slot 2 RAM-Only）开源视频、RAW 内录与监看增强套装（v0.3.3）。**
 
-> **v0.3.3**　RAW 恢复工具会保护已有文件，Slot 2 打包器可用一条命令构建。已有 v0.3.2 启动卡可继续使用。[更新日志](./CHANGELOG.md)
+> **v0.3.3**　转码台新增实验性 RAW 降噪（默认关闭），支持中、英、韩、日四种语言。恢复与导出会保护已有文件，Slot 2 打包器可一键构建。已有 v0.3.2 启动卡可继续使用。[更新日志](./CHANGELOG.md)
 
 - **支持固件**：GFX100 II **`v2.50`** 与 **`v2.51`**（所有模块均支持双版本构建）
 - **完全无损**：100% 运行在易失内存，**绝不写入 NOR Flash 或 NVRAM**；关机拔卡（或普通开机）即瞬间恢复 100% 原厂固件
@@ -194,7 +194,7 @@ python3 build.py --features shutter-180,raw-a --fw-version 2.51 --firmware-dir f
 
 录制完 RAW-A 素材后，把 **Slot 1 CFexpress 卡**插上电脑，使用仓库自带的零依赖 Rust 工具 [`tools/fraw-tool/`](./tools/fraw-tool/) 一键把 `G5xxxx.FRW` 转为标准 **CinemaDNG 序列 + 同步 24-bit/48 kHz BWF WAV**（无需拷贝庞大的中间 `.FRW` 文件，直接流式导出进 DaVinci Resolve 调色）：
 
-> **恢复前请更新转换器。** 在项目根目录运行 `cargo build --release --locked --manifest-path tools/fraw-tool/Cargo.toml`，再重新打开转码台。若恢复目标已存在，请在界面中选择其他输出目录，或在命令行用 `-o` 指定新文件名。
+> **恢复或降噪前请更新转换器。** 在项目根目录运行 `cargo build --release --locked --manifest-path tools/fraw-tool/Cargo.toml`，再重新打开转码台。若恢复目标已存在，请在界面中选择其他输出目录，或在命令行用 `-o` 指定新文件名。
 
 **方式 A：启动本地桌面端一键批量转码台（推荐，免记命令、自动配对音频与实时预览）**
 
@@ -206,11 +206,13 @@ python3 tools/fraw-tool/gui.py --open
 
 启动后自动打开 **`http://127.0.0.1:8766/`**：左侧自动发现已插上的 CFexpress 卡，一键扫描卡内全部 `.FRW` 素材并自动配对同期 `.MOV` 音频与时码、支持逐段帧画面预览、断电残尾一键抢救、实时目标盘空间预算条与进度条，默认勾选 **SOF3 无损压缩** 一键批量导出。
 
+**实验性 RAW 降噪，默认关闭。** 侧栏可切换中文、英文、韩文和日文。右侧显示源帧，降噪在导出时生效。只选 RA5F 素材时可用标准档（最多 7 帧）或强档（最多 9 帧）。建议用相同的 24 帧对比关闭和标准档。强档可能使细节变软，请保留原始 FRW。GUI 会给不同档位分目录，重名时再追加序号。命令行需指定未占用的文件名，已有同名 DNG 或 WAV 会报错。[使用方法和验证边界](tools/fraw-tool/README.md)
+
 **方式 B：命令行直接导出**
 
 ```bash
 # 首次编译（零外部 crate 依赖，数秒完成）
-cargo build --release --manifest-path tools/fraw-tool/Cargo.toml
+cargo build --release --locked --manifest-path tools/fraw-tool/Cargo.toml
 
 # 查看并校验卡上的 RAW 文件
 ./tools/fraw-tool/target/release/fraw-tool inspect /Volumes/CFEXPRESS/G50000.FRW
@@ -223,7 +225,7 @@ cargo build --release --manifest-path tools/fraw-tool/Cargo.toml
   --out ./export_clip01
 ```
 
-- **三种导出压缩格式（`--compression`）**：
+- **关闭降噪时的三种导出格式（`--compression`）**：
   - **`sof3`（推荐，ISO/IEC 10918-1 Lossless JPEG 12-bit）**：100% 数学逐位无损（`MaxAbsDiff = 0`），Open Gate 24P 磁盘占用从 `raw16` 的 ~`32 GB/min` 降至 ~`14–17 GB/min`（省约一半硬盘空间），已验证 DaVinci Resolve Studio 原生零差解码。（注：macOS 访达 / 预览对单 IFD SOF3 缩略图可能不显示预览，拖入达芬奇可正常识别调色。）
   - **`raw12`**：标准 12-bit MSB 无压缩 CinemaDNG（比 `raw16` 省 `25%` 空间）。
   - **`raw16`（默认）**：16-bit LE 无压缩 CinemaDNG，兼容所有第三方看图器与 macOS 预览。

@@ -5,7 +5,7 @@ Runs on Python 3.10+ standard library only (no Pillow/Flask/FastAPI required):
   - Auto-detects mounted CFexpress/SD volumes and scans `.FRW` RAW clips via `fraw-tool inspect`
   - Auto-pairs companion `O5/N5/M5xxxx.BIN` metadata and `.MOV` audio/timecode files
   - Renders live sRGB gamma-corrected PNG thumbnails from `fraw-tool preview` (pure stdlib zlib)
-  - Batch-exports selected clips with SOF3 lossless (~50% smaller, bit-exact), RAW12, or RAW16
+  - Exports SOF3, RAW12 or RAW16 with optional pre-demosaic NR on RA5F clips
   - Tracks live per-clip frame progress, throughput, disk headroom, and supports power-loss `recover`
 
 Usage:
@@ -14,6 +14,7 @@ Usage:
 
 from __future__ import annotations
 
+from contextvars import ContextVar, copy_context
 import argparse
 import http.server
 import json
@@ -37,7 +38,43 @@ from typing import Any, Dict, List, Optional, Tuple
 
 HERE = Path(__file__).resolve().parent
 GUI_HTML = HERE / "gui.html"
+# Four-language strings adapted from markerchun's contribution (issue #3).
+LOCALES = HERE / "locales.json"
+LANGS = ("zh", "en", "ko", "ja")
+LANG = ContextVar("language", default="zh")
+NR_MODES = ("off", "standard", "strong")
 CARGO_TOML = HERE / "Cargo.toml"
+
+def _L(zh: str, ko: str, en: str, ja: str) -> str:
+    return {"zh": zh, "en": en, "ko": ko, "ja": ja}[LANG.get()]
+
+
+def supports_nr(binary: Optional[Path]) -> bool:
+    """Older converters have no capabilities command. Keep their normal exports usable."""
+    if not binary:
+        return False
+    try:
+        result = subprocess.run([str(binary), "capabilities"], text=True, capture_output=True, timeout=3)
+        if result.returncode == 0:
+            caps = json.loads(result.stdout)
+            return isinstance(caps, dict) and caps.get("direct_export_nr") is True
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+    return False
+
+
+def reserve_output(root: Path, stem: str, nr: str) -> Path:
+    """Claim a fresh directory even for repeated exports and simultaneous jobs."""
+    name = stem if nr == "off" else f"{stem}_NR_{nr}"
+    for i in range(1, 10001):
+        path = root / (name if i == 1 else f"{name}_{i}")
+        try:
+            path.mkdir()
+            return path
+        except FileExistsError:
+            continue
+    raise FileExistsError(f"No unused output directory for {name}")
+
 
 # Precompute sRGB gamma LUT (0..255 linear -> 0..255 sRGB) with approximate GFX100 II daylight gains
 def _build_channel_lut(gain: float) -> bytes:
@@ -285,7 +322,7 @@ def scan_source_directory(source_dir: Path, fraw_bin: Optional[Path]) -> Dict[st
     """Scan a card or folder for `.FRW` clips, inspect them via `fraw-tool`, and auto-pair `.MOV`."""
     src = source_dir.expanduser().resolve()
     if not src.is_dir():
-        raise ValueError(f"目录不存在: {src}")
+        raise ValueError(_L(f"目录不存在: {src}", f"폴더가 없어요: {src}", f"Folder not found: {src}", f"フォルダがありません: {src}"))
 
     frw_files: List[Path] = []
     try:
@@ -300,7 +337,7 @@ def scan_source_directory(source_dir: Path, fraw_bin: Optional[Path]) -> Dict[st
                         if p.is_file() and p.suffix.upper() == ".FRW" and not p.name.startswith("._"):
                             frw_files.append(p)
     except OSError as exc:
-        raise ValueError(f"无法读取目录 {src}: {exc}") from exc
+        raise ValueError(_L(f"无法读取目录 {src}: {exc}", f"폴더를 읽을 수 없어요 {src}: {exc}", f"Cannot read folder {src}: {exc}", f"フォルダを読めません {src}: {exc}")) from exc
 
     movs = _collect_mov_candidates(src)
     used_movs: set = set()
@@ -332,9 +369,10 @@ def scan_source_directory(source_dir: Path, fraw_bin: Optional[Path]) -> Dict[st
         frames = int(inspect_data.get("frames", 0))
         fmt = str(inspect_data.get("format", "FRAW_V1" if inspect_data else "UNKNOWN"))
         mode_label = (
-            "Open Gate 4:3"
-            if (w >= 3900 and h >= 2880)
-            else ("8K 16:9" if w >= 7800 else ("4K 16:9" if (w >= 3840 and h >= 2160) else (f"{w}x{h}" if w else "未解析")))
+            "8K 16:9" if w >= 7800 else
+            "Open Gate 4:3" if w >= 3900 and h >= 2880 else
+            "4K 16:9" if w >= 3840 and h >= 2160 else
+            f"{w}x{h}" if w else _L("未解析", "해석 안 됨", "Unknown", "未解析")
         )
         clips.append(
             {
@@ -428,6 +466,20 @@ def create_gui_handler(
     compile_state: Dict[str, Any] = {"running": False, "ok": None, "log": ""}
 
     def _run_batch_job(job_id: str) -> None:
+        try:
+            _export_clips(job_id)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            with state_lock:
+                job = jobs[job_id]
+                job.update(status="failed", error=str(exc))
+                job["logs"].append(f"[ERR] {exc}")
+                for item in job["items"]:
+                    if item["status"] == "running":
+                        item.update(status="failed", error=str(exc))
+                    elif item["status"] == "queued":
+                        item["status"] = "cancelled"
+
+    def _export_clips(job_id: str) -> None:
         with state_lock:
             job = jobs[job_id]
             items = list(job["items"])
@@ -438,7 +490,7 @@ def create_gui_handler(
         if fraw_bin is None or not fraw_bin.is_file():
             with state_lock:
                 job["status"] = "failed"
-                job["error"] = "未找到已编译的 fraw-tool，请先点击左侧「一键编译 fraw-tool」"
+                job["error"] = _L("未找到已编译的 fraw-tool，请先点击左侧「一键编译 fraw-tool」", "컴파일된 fraw-tool을 찾을 수 없어요. 왼쪽의 'fraw-tool 컴파일'을 먼저 누르세요", "Compiled fraw-tool not found. Click 'Compile fraw-tool' on the left first", "コンパイル済みの fraw-tool がありません。先に左の「fraw-tool をコンパイル」を押してください")
             return
 
         out_root.mkdir(parents=True, exist_ok=True)
@@ -460,8 +512,7 @@ def create_gui_handler(
                 item_state["started_at"] = time.time()
 
             src_p = Path(item["path"])
-            clip_out = out_root / src_p.stem
-            clip_out.mkdir(parents=True, exist_ok=True)
+            clip_out = reserve_output(out_root, src_p.stem, opts["nr"])
             is_fraw_v1 = item.get("format") == "FRAW_V1"
 
             cmd: List[str]
@@ -505,6 +556,8 @@ def create_gui_handler(
                 ]
                 if opts.get("crop_active"):
                     cmd.append("--crop-active")
+                if opts["nr"] != "off":
+                    cmd.extend(["--nr", opts["nr"]])
                 if item.get("paired_mov"):
                     cmd.extend(["--mov", str(item["paired_mov"])])
                 if item.get("meta_path"):
@@ -529,7 +582,6 @@ def create_gui_handler(
                 item_state["out_dir"] = str(clip_out)
                 item_state["command"] = " ".join(cmd)
                 item_state["expected_frames"] = expected_frames
-                existing_dngs = sum(1 for p in clip_out.iterdir() if p.suffix.lower() == ".dng")
 
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             with state_lock:
@@ -543,9 +595,8 @@ def create_gui_handler(
                         break
                 try:
                     cur_dngs = sum(1 for p in clip_out.iterdir() if p.suffix.lower() == ".dng")
-                    done_now = max(0, cur_dngs - existing_dngs)
                     with state_lock:
-                        item_state["done_frames"] = min(expected_frames, done_now) if expected_frames else done_now
+                        item_state["done_frames"] = min(expected_frames, cur_dngs) if expected_frames else cur_dngs
                 except OSError:
                     pass
                 time.sleep(0.25)
@@ -580,7 +631,7 @@ def create_gui_handler(
                     job["total_output_bytes"] += item_state["output_bytes"]
                     job["completed_clips"] += 1
                     job["logs"].append(
-                        f"[OK] {src_p.name} -> {clip_out} ({item_state['done_frames']} 帧, "
+                        f"[OK] {src_p.name} -> {clip_out} ({item_state['done_frames']}{_L(' 帧', '프레임', ' frames', 'フレーム')}, "
                         f"{item_state['output_bytes'] / 1e6:.1f} MB, {item_state['elapsed_sec']} s)"
                     )
                 else:
@@ -615,8 +666,16 @@ def create_gui_handler(
             self.end_headers()
             self.wfile.write(data)
 
+        def _select_language(self) -> None:
+            lang = self.headers.get("X-Fraw-Language", "zh")
+            LANG.set(lang if lang in LANGS else "zh")
+
         def do_GET(self) -> None:
+            self._select_language()
             parsed = urllib.parse.urlparse(self.path)
+            if parsed.path == "/locales.json":
+                self._send_bytes(200, LOCALES.read_bytes(), "application/json; charset=utf-8")
+                return
             if parsed.path in ("/", "/index.html"):
                 self._send_bytes(200, GUI_HTML.read_bytes(), "text/html; charset=utf-8")
                 return
@@ -634,6 +693,7 @@ def create_gui_handler(
                         "fraw_tool_path": str(fbin) if fbin else None,
                         "cargo_available": bool(shutil.which("cargo")),
                         "cpu_threads": min(8, os.cpu_count() or 4),
+                        "supports_nr": supports_nr(fbin),
                         "default_source": str(default_source.resolve()) if default_source else "",
                         "default_out": str(default_out.resolve()) if default_out else str((Path.cwd() / "raw_exports").resolve()),
                         "volumes": detect_mounted_volumes(),
@@ -724,6 +784,7 @@ def create_gui_handler(
             self._send_json(404, {"error": "Not found"})
 
         def do_POST(self) -> None:
+            self._select_language()
             parsed = urllib.parse.urlparse(self.path)
             length = int(self.headers.get("Content-Length", "0"))
             body = self.rfile.read(length) if length > 0 else b"{}"
@@ -735,7 +796,7 @@ def create_gui_handler(
 
             if parsed.path == "/api/compile":
                 if not shutil.which("cargo"):
-                    self._send_json(400, {"error": "未检测到 Rust cargo，请先安装 Rust 工具链"})
+                    self._send_json(400, {"error": _L("未检测到 Rust cargo，请先安装 Rust 工具链", "Rust cargo가 없어요. Rust를 먼저 설치하세요", "Rust cargo not found. Install Rust first", "Rust cargo がありません。先に Rust をインストールしてください")})
                     return
                 with state_lock:
                     if compile_state["running"]:
@@ -743,7 +804,7 @@ def create_gui_handler(
                         return
                     compile_state["running"] = True
                     compile_state["ok"] = None
-                    compile_state["log"] = "正在编译 fraw-tool (--release)..."
+                    compile_state["log"] = _L("正在编译 fraw-tool (--release)...", "fraw-tool 컴파일 중 (--release)...", "Compiling fraw-tool (--release)...", "fraw-tool をコンパイル中 (--release)...")
 
                 def _do_compile() -> None:
                     proc = subprocess.run(
@@ -763,7 +824,7 @@ def create_gui_handler(
                 return
 
             if parsed.path == "/api/pick-folder":
-                title = str(payload.get("title") or "选择文件夹")
+                title = str(payload.get("title") or _L("选择文件夹", "폴더 선택", "Choose folder", "フォルダを選択"))
                 picked = pick_folder_dialog(title)
                 self._send_json(200, {"path": picked})
                 return
@@ -777,7 +838,7 @@ def create_gui_handler(
             if parsed.path == "/api/scan":
                 raw_src = str(payload.get("source_dir") or "").strip()
                 if not raw_src:
-                    self._send_json(400, {"error": "请先选择或输入素材目录"})
+                    self._send_json(400, {"error": _L("请先选择或输入素材目录", "소스 폴더를 먼저 선택하거나 입력하세요", "Choose or type a source folder first", "先にソースフォルダを選択または入力してください")})
                     return
                 try:
                     with state_lock:
@@ -793,17 +854,20 @@ def create_gui_handler(
                 raw_in = str(payload.get("path") or "").strip()
                 raw_out = str(payload.get("out_dir") or "").strip()
                 if not raw_in or not raw_out:
-                    self._send_json(400, {"error": "缺少输入或输出路径"})
+                    self._send_json(400, {"error": _L("缺少输入或输出路径", "입력 또는 출력 경로가 없어요", "Input or output path is missing", "入力または出力パスがありません")})
                     return
                 with state_lock:
                     fbin = bin_box[0]
                 if fbin is None or not fbin.is_file():
-                    self._send_json(400, {"error": "fraw-tool 尚未编译"})
+                    self._send_json(400, {"error": _L("fraw-tool 尚未编译", "fraw-tool이 아직 컴파일되지 않았어요", "fraw-tool is not compiled yet", "fraw-tool がまだコンパイルされていません")})
                     return
                 src_p = Path(raw_in)
                 out_dir = Path(raw_out).expanduser().resolve()
                 out_dir.mkdir(parents=True, exist_ok=True)
                 clean_p = out_dir / f"{src_p.stem}_recovered.FRW"
+                if os.path.lexists(clean_p):
+                    self._send_json(400, {"error": _L("恢复文件已存在，请换一个输出目录", "복구 파일이 이미 있습니다. 다른 폴더를 선택하세요.", "Recovered file already exists. Choose another folder.", "復元ファイルが既にあります。別のフォルダを選んでください。")})
+                    return
                 proc = subprocess.run(
                     [str(fbin), "recover", str(src_p), "-o", str(clean_p)],
                     capture_output=True,
@@ -819,20 +883,31 @@ def create_gui_handler(
                 clips = payload.get("clips") or []
                 out_dir = str(payload.get("out_dir") or "").strip()
                 if not clips:
-                    self._send_json(400, {"error": "请至少勾选一个 .FRW 素材"})
+                    self._send_json(400, {"error": _L("请至少勾选一个 .FRW 素材", ".FRW 소스를 하나 이상 선택하세요", "Select at least one .FRW source", ".FRW ソースを1つ以上選択してください")})
                     return
                 if not out_dir:
-                    self._send_json(400, {"error": "请指定输出目录"})
+                    self._send_json(400, {"error": _L("请指定输出目录", "출력 폴더를 지정하세요", "Choose an output folder", "出力フォルダを指定してください")})
                     return
                 comp = str(payload.get("compression", "sof3"))
                 if comp not in ("sof3", "raw12", "raw16"):
-                    self._send_json(400, {"error": f"不支持的压缩模式: {comp}"})
+                    self._send_json(400, {"error": _L(f"不支持的压缩模式: {comp}", f"지원하지 않는 압축 모드: {comp}", f"Unsupported compression mode: {comp}", f"対応していない圧縮モード: {comp}")})
                     return
                 pdaf = str(payload.get("pdaf_repair", "auto"))
                 if pdaf not in ("auto", "force", "off"):
-                    self._send_json(400, {"error": f"不支持的 PDAF 模式: {pdaf}"})
+                    self._send_json(400, {"error": _L(f"不支持的 PDAF 模式: {pdaf}", f"지원하지 않는 PDAF 모드: {pdaf}", f"Unsupported PDAF mode: {pdaf}", f"対応していない PDAF モード: {pdaf}")})
                     return
 
+                nr = payload.get("nr", "off")
+                if nr not in NR_MODES:
+                    self._send_json(400, {"error": "Invalid NR mode"})
+                    return
+                if nr != "off":
+                    if any(c.get("format") != "RA5F" for c in clips):
+                        self._send_json(400, {"error": _L("降噪仅支持 RA5F 素材", "RA5F만 노이즈 제거를 지원합니다", "NR requires RA5F clips", "ノイズ低減は RA5F のみ対応です")})
+                        return
+                    if not supports_nr(bin_box[0]):
+                        self._send_json(400, {"error": _L("请重新编译以启用降噪", "다시 컴파일하여 노이즈 제거를 켜세요", "Rebuild fraw-tool to enable NR", "ノイズ低減には再ビルドが必要です")})
+                        return
                 job_id = uuid.uuid4().hex[:12]
                 items_state = []
                 for c in clips:
@@ -859,6 +934,7 @@ def create_gui_handler(
                     "out_dir": out_dir,
                     "options": {
                         "compression": comp,
+                        "nr": nr,
                         "wb": str(payload.get("wb", "camera")),
                         "crop_active": bool(payload.get("crop_active", False)),
                         "pdaf_repair": pdaf,
@@ -873,11 +949,11 @@ def create_gui_handler(
                     "total_output_bytes": 0,
                     "elapsed_sec": 0.0,
                     "cancel_requested": False,
-                    "logs": [f"队列已建立：共 {len(items_state)} 段素材，压缩模式 {comp.upper()}"],
+                    "logs": [_L(f"队列已建立：共 {len(items_state)} 段素材，压缩模式 {comp.upper()}", f"대기열 생성: 소스 {len(items_state)}개, 압축 모드 {comp.upper()}", f"Queue created: {len(items_state)} sources, compression {comp.upper()}", f"キューを作成: ソース {len(items_state)}件、圧縮モード {comp.upper()}")],
                 }
                 with state_lock:
                     jobs[job_id] = job_rec
-                threading.Thread(target=_run_batch_job, args=(job_id,), daemon=True).start()
+                threading.Thread(target=copy_context().run, args=(_run_batch_job, job_id), daemon=True).start()
                 self._send_json(200, {"job_id": job_id})
                 return
 
@@ -921,14 +997,14 @@ def run_gui_server(
 
     url = f"http://127.0.0.1:{port}/"
     with ReusableThreadingTCPServer(("127.0.0.1", port), handler_cls) as httpd:
-        print(f"GFX100 II fraw-tool 批量转码台已启动 -> {url}", flush=True)
-        print("  按 Ctrl+C 停止服务。", flush=True)
+        print(f"GFX100 II fraw-tool batch converter started -> {url}", flush=True)
+        print("  Press Ctrl+C to stop.", flush=True)
         if open_browser:
             threading.Timer(0.4, lambda: webbrowser.open(url)).start()
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:
-            print("\n已停止批量转码台。")
+            print("\nBatch converter stopped.")
 
 
 def main(argv: Optional[List[str]] = None) -> int:

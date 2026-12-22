@@ -145,10 +145,13 @@ python3 scripts/build_packager.py
 ### 4.4（如果选了 `raw-a`）顺手编好电脑端 `fraw-tool`
 
 ```bash
-cargo build --release --manifest-path tools/fraw-tool/Cargo.toml
+cargo build --release --locked --manifest-path tools/fraw-tool/Cargo.toml
 ```
 
-编译产物位于 `tools/fraw-tool/target/release/fraw-tool`（零外部依赖，几秒即可完成），支持导出 16-bit 无压缩（`raw16`）、12-bit 无压缩（`raw12`）与 **SOF3 无损压缩 CinemaDNG（`--compression sof3`，100% 逐位无损且体积省约 50%）** + 同步 WAV。
+编译产物位于 `tools/fraw-tool/target/release/fraw-tool`。旧版也需要重新编译才能使用降噪。可导出 RAW16、RAW12 或 SOF3 压缩 CinemaDNG，并配对同期音频。图形界面支持中文、英文、韩文和日文。
+
+默认保持 RAW 降噪关闭，保留原始 `.FRW`。如果用户想试降噪，仅对 RA5F 素材启用。用相同的 24 帧分别测试关闭和标准档（`--nr standard`），输出到不同目录。说明预览显示源帧，效果以导出的 DNG 为准。强档可能削弱细纹理。实拍运动和剪辑软件兼容性仍需验证。
+
 
 ---
 
@@ -192,7 +195,7 @@ cargo build --release --manifest-path tools/fraw-tool/Cargo.toml
 - **RAW-A v1.0 无压缩内录（`raw-a`）**：
   - 在 Open Gate 或 4K 模式下直接按录影键录一段 5 秒短片并停止；
   - 把 **Slot 1 CFexpress 卡**插回电脑，确认根目录已自动生成 **`G50000.FRW`**（再次开机续录会自动顺延为 `G50001.FRW`，不覆盖旧片），`DCIM/101_FUJI/` 内有同期原厂 `.MOV` 与 `O50000.BIN`；
-  - 由你直接帮用户运行一次 `fraw-tool direct-export`（默认推荐加 `--compression sof3` 无损压缩省一半硬盘，也支持省略该参数输出 `raw16` 无压缩供 macOS 访达直接预览），或直接启动本地桌面端批量转码台 `python3 tools/fraw-tool/gui.py --open` 让用户在浏览器里可视化预览画面、自动配对音频并一键批量导出 CinemaDNG 序列 + 同步 24-bit/48 kHz WAV，告知用户拖进 DaVinci Resolve 即可直接调色：
+  - 由你直接帮用户运行一次 `fraw-tool direct-export`（默认关闭降噪，推荐加 `--compression sof3` 压缩，或选择 `raw16` 供 macOS 访达预览），或直接启动本地桌面端批量转码台 `python3 tools/fraw-tool/gui.py --open` 让用户在浏览器里可视化预览画面、自动配对音频并一键批量导出 CinemaDNG 序列 + 同步 24-bit/48 kHz WAV，告知用户拖进 DaVinci Resolve 即可直接调色：
     ```bash
     # 方式 A：图形批量转码台（推荐日常使用）
     python3 tools/fraw-tool/gui.py --open

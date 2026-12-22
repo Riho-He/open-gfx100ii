@@ -4,7 +4,7 @@
 
 **Open-source Slot 2 RAM-only video, uncompressed internal Bayer RAW, and monitoring suite for the FUJIFILM GFX100 II (v0.3.3).**
 
-> **v0.3.3**　RAW recovery protects existing files. Build the Slot 2 packager with one command. Existing v0.3.2 boot cards still work. [Changelog](./CHANGELOG.md)
+> **v0.3.3**　The converter adds optional RAW noise reduction (experimental, off by default) and a four-language interface. Recovery and export protect existing files. Build the Slot 2 packager with one command. Existing v0.3.2 boot cards still work. [Changelog](./CHANGELOG.md)
 
 - **Supported Firmware**: GFX100 II **`v2.50`** and **`v2.51`** (all modules build for both versions)
 - **100% Reversible**: Runs purely in volatile RAM from SD Slot 2 — **zero writes to NOR Flash or NVRAM**. Power off and remove the card (or boot normally) to return immediately to stock firmware.
@@ -187,7 +187,7 @@ python3 build.py --features shutter-180,raw-a --fw-version 2.51 --firmware-dir f
 
 Use the zero-dependency Rust converter in [`tools/fraw-tool/`](./tools/fraw-tool/) to stream `.FRW` files directly from your Slot 1 CFexpress card into color-calibrated **CinemaDNG + synced 24-bit/48 kHz BWF WAV** for DaVinci Resolve (0 bytes of intermediate disk copy):
 
-> **Update the converter before recovery.** Run `cargo build --release --locked --manifest-path tools/fraw-tool/Cargo.toml` from the project root, then reopen the GUI. If the destination already exists, choose a different output folder in the GUI or a new filename with `-o` on the command line.
+> **Rebuild before using recovery or noise reduction.** Run `cargo build --release --locked --manifest-path tools/fraw-tool/Cargo.toml` from the project root, then reopen the GUI. If the destination already exists, choose a different output folder in the GUI or a new filename with `-o` on the command line.
 
 **Option A: Local Desktop Batch Transcode GUI (Recommended — Auto-Pair Audio, Frame Preview & Progress)**
 
@@ -197,12 +197,14 @@ python3 tools/fraw-tool/gui.py --open
 # or: python3 build.py --raw-ui
 ```
 
-Opens **`http://127.0.0.1:8766/`** in your desktop browser: auto-detects mounted CFexpress cards, scans all `.FRW` clips, auto-pairs companion `.MOV` audio/timecode, renders live sRGB frame previews, checks free disk headroom, recovers truncated power-loss clips, and batch-exports with **SOF3 lossless compression** (~50% smaller, bit-exact).
+Opens **`http://127.0.0.1:8766/`** in your desktop browser: auto-detects mounted CFexpress cards, scans all `.FRW` clips, auto-pairs companion `.MOV` audio/timecode, renders live sRGB frame previews, checks free disk headroom, recovers truncated power-loss clips, and batch-exports with **SOF3 lossless compression** (~50% smaller and bit-exact with NR off).
+
+**Experimental RAW noise reduction defaults to off.** The sidebar offers Chinese, English, Korean and Japanese. The preview shows the source frame. NR runs on export for RA5F-only selections. Compare the same 24 frames with Off and Standard (up to 7 frames) first. Strong (up to 9 frames) may soften fine detail. Keep your original FRW files. The GUI creates separate folders per mode and numbers repeated exports. The CLI refuses existing DNG and WAV destinations. [Usage and validation limits](tools/fraw-tool/README.md)
 
 **Option B: Direct CLI**
 
 ```bash
-cargo build --release --manifest-path tools/fraw-tool/Cargo.toml
+cargo build --release --locked --manifest-path tools/fraw-tool/Cargo.toml
 
 # Inspect & verify a recorded RAW clip
 ./tools/fraw-tool/target/release/fraw-tool inspect /Volumes/CFEXPRESS/G50000.FRW
@@ -215,7 +217,7 @@ cargo build --release --manifest-path tools/fraw-tool/Cargo.toml
   --out ./export_clip01
 ```
 
-- **Compression options (`--compression`)**:
+- **Compression options with NR off (`--compression`)**:
   - **`sof3` (recommended, 12-bit ISO/IEC 10918-1 Lossless JPEG)**: 100% bit-exact (`MaxAbsDiff = 0`), shrinks Open Gate 24P CinemaDNG from ~`32 GB/min` (`raw16`) down to ~`14–17 GB/min` while decoding natively in DaVinci Resolve Studio. *(Note: macOS Finder QuickLook may not preview single-IFD SOF3 DNG thumbnails, while DaVinci Resolve imports them natively.)*
   - **`raw12`**: Uncompressed 12-bit MSB-packed CinemaDNG (`-25%` vs `raw16`).
   - **`raw16` (default)**: Uncompressed 16-bit LE CinemaDNG for maximum viewer/QuickLook compatibility.

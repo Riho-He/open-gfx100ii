@@ -1,43 +1,48 @@
 # 更新日志 · Changelog
 
-## v0.3.3 — RAW 恢复防覆盖与一键构建打包器 / Safer RAW Recovery & One-Command Packager Build
+## v0.3.3 — RAW 降噪与四语言转码界面 / RAW Noise Reduction & Multilingual Converter
 
 | 简体中文 | English |
 | --- | --- |
-| **已有 v0.3.2 启动卡？** 可以继续使用，无需重新制卡。本次更新只涉及电脑端工具和文档。 | **Already using a v0.3.2 boot card?** Keep using it. This update changes only the desktop tools and documentation. |
-| **恢复 RAW 素材时保护原文件**　`fraw-tool recover` 只会新建文件。如果目标已存在，或通过硬链接、符号链接指向原素材，程序会停止并提示改用新路径。 | **Protect original RAW footage during recovery.** `fraw-tool recover` only creates new files. If the destination already exists, even as a hard link or symlink to the original, recovery stops and asks for a new path. |
-| **避免重复恢复时互相覆盖**　单个 RA5F 文件和分段 FRAW v1 素材都受保护。两个任务同时写入同一路径时，只有一个能成功创建文件。 | **Prevent collisions between recovery jobs.** This covers single RA5F files and segmented FRAW v1 clips. If two jobs request the same path, only one can create the file. |
-| **一条命令构建 Slot 2 打包器**　脚本自动获取固定版本的上游源码，加入随项目提供的 Rust 包装器，编译并检查 `gfx100ii-sd-card`。省去手动复制代码和查找预编译程序的步骤。 | **Build the Slot 2 packager with one command.** The script fetches a pinned upstream revision, adds the included Rust wrapper, then builds and checks `gfx100ii-sd-card`. No manual copying or binary download is needed. |
-| **简化首次部署**　中英文 README 和 Claude Code 部署指引已同步更新。定制界面显示实际打包器路径。路径无效时，构建工具会提示修复方法。 | **Simpler setup.** Both READMEs and the Claude Code setup guide now use the same workflow. The customizer shows the selected packager path, and the builder explains how to fix an invalid path. |
+| **已有 v0.3.2 启动卡？** 可以继续使用。本版更新的是电脑端转码、恢复和打包工具，无需重新制卡。 | **Already using a v0.3.2 boot card?** Keep using it. This update covers the desktop converter, recovery tool and packager. |
+| **RAW 降噪（实验性，默认关闭）**　导出 RA5F 格式的 `.FRW` 素材时，可在去马赛克前对 Bayer 数据降噪。标准档最多使用 7 帧，强档最多使用 9 帧。遇到跳帧或坏记录时，多帧融合会在该处断开。 | **RAW noise reduction (experimental, off by default).** When exporting RA5F `.FRW` clips, the converter can reduce noise in the Bayer data before demosaicing. Standard uses up to 7 frames and Strong up to 9. The temporal filter stops at gaps and invalid records. |
+| **四语言转码界面**　可在侧栏切换中文、English、한국어 和日本語。浏览器记住语言，切换时保留所选素材和导出设置。预览显示源帧，降噪在导出时生效。 | **Four interface languages.** Switch between Chinese, English, Korean and Japanese in the sidebar without losing your selection or export settings. The browser remembers your language. Preview shows the source frame. Noise reduction runs during export. |
+| **保护原素材和已有导出**　`fraw-tool recover` 只创建新文件，保护单个 RA5F 文件和分段 FRAW v1 素材。界面每次导出都新建目录，命令行拒绝覆盖同名 DNG 或 WAV。 | **Protect footage and previous exports.** `fraw-tool recover` creates new files only, for both single RA5F files and segmented FRAW v1 clips. The GUI creates a fresh folder for each export. The CLI refuses to overwrite existing DNG or WAV files. |
+| **一条命令构建 Slot 2 打包器**　脚本获取固定版本的上游源码，自动加入包装器、编译并检查程序。中英文 README 和 Claude Code 部署指引已同步更新。定制界面会显示实际使用的打包器路径。 | **Build the Slot 2 packager with one command.** The script fetches a pinned upstream revision, adds the wrapper, builds it and verifies the executable. Both READMEs and the Claude Code setup guide now use this workflow. The customizer displays the selected packager path. |
 
-#### 如何更新 / How to update
+#### 更新转码器 / Update the converter
 
-在解压后的项目根目录运行所需命令。两项工具可独立更新。
+从解压后的项目根目录重新编译并打开界面。即使已安装旧版，也需要重新编译才能启用降噪。
 
-Run the command you need from the extracted project root. You can update each tool independently.
-
-**恢复 RAW 前，重新编译转换器。 / Rebuild the converter before recovering RAW footage.**
+From the extracted project root, rebuild the converter and open the GUI. Rebuild even if you already have an older binary to enable noise reduction.
 
 ```bash
 cargo build --release --locked --manifest-path tools/fraw-tool/Cargo.toml
+python3 tools/fraw-tool/gui.py --open
 ```
 
-**制作新启动卡时，先构建打包器。 / To prepare a new boot card, build the packager first.**
+| 简体中文 | English |
+| --- | --- |
+| **建议先比较同一段的 24 帧。** 分别用关闭和标准档导出，检查暗部、细纹理和运动边缘。强档可能使细节变软。降噪会改变像素，请保留原始 `.FRW`。 | **Compare the same 24 frames first.** Export once with NR Off and once with Standard. Check shadows, fine textures and moving edges. Strong may soften detail. NR changes pixel values, so keep your original `.FRW` files. |
+| 命令行使用 `direct-export` 的 `--nr off`、`--nr standard` 或 `--nr strong`。FRAW v1 和混合批次仅支持关闭降噪。 | For CLI exports, use `direct-export` with `--nr off`, `--nr standard` or `--nr strong`. NR stays off for FRAW v1 and mixed batches. |
+
+#### 构建打包器 / Build the packager
+
+仅在需要制作新启动卡时运行。首次构建需要联网、Git、Python 3.10+ 和 Rust 1.88+（含 Cargo）。
+
+Run this if you need to prepare a new boot card. The first build requires internet access, Git, Python 3.10+ and Rust 1.88+ with Cargo.
 
 ```bash
 python3 scripts/build_packager.py
 ```
 
-首次构建打包器需要联网、Git、Python 3.10+ 和 Rust 1.88+（含 Cargo）。完成后按 [中文说明](https://github.com/Riho-He/open-gfx100ii/blob/main/README.md) 第 3 步继续。
-
-The first packager build requires internet access, Git, Python 3.10+ and Rust 1.88+ with Cargo. Continue with Step 3 in the [English guide](https://github.com/Riho-He/open-gfx100ii/blob/main/README.en.md).
-
 #### 验证与致谢 / Verification and credits
 
 | 简体中文 | English |
 | --- | --- |
-| macOS 离线验证通过。GFX100 II v2.50 和 v2.51 的六合一配置各生成两个启动文件，均与 v0.3.2 逐字节一致。本次未做实机测试。 | Offline checks passed on macOS. Both boot files from the full six-module build matched v0.3.2 byte for byte on GFX100 II firmware v2.50 and v2.51. No new camera tests were run. |
-| 感谢 [Yuqian-Shi](https://github.com/Riho-He/open-gfx100ii/pull/4) 修复恢复时的覆盖问题，感谢 [xpleasediex](https://github.com/Riho-He/open-gfx100ii/issues/5) 反馈打包器构建困难。 | Thanks to [Yuqian-Shi](https://github.com/Riho-He/open-gfx100ii/pull/4) for the recovery fix and [xpleasediex](https://github.com/Riho-He/open-gfx100ii/issues/5) for reporting the packager setup problem. |
+| 在 macOS 合成素材测试中，关闭降噪时，RAW16、RAW12、SOF3 的样本输出分别与 v0.3.2 逐字节一致。降噪后的实拍运动表现和 DaVinci Resolve 兼容性仍待验证。 | On synthetic clips tested on macOS, RAW16, RAW12 and SOF3 outputs with NR off each matched v0.3.2 byte for byte. Motion handling on real footage and DaVinci Resolve compatibility with denoised DNGs still need verification. |
+| 离线构建 GFX100 II v2.50、v2.51 的六合一配置，两版的启动文件均与 v0.3.2 一致。本次未做实机测试。 | Both boot files from the full six-module build matched v0.3.2 for GFX100 II firmware v2.50 and v2.51 in offline tests. No new camera tests were run. |
+| 感谢 [markerchun](https://github.com/Riho-He/open-gfx100ii/issues/3#issuecomment-7904801707) 提供降噪算法、界面翻译和测试数据，感谢 [Yuqian-Shi](https://github.com/Riho-He/open-gfx100ii/pull/4) 修复恢复时的覆盖问题，感谢 [xpleasediex](https://github.com/Riho-He/open-gfx100ii/issues/5) 反馈打包器构建困难。 | Thanks to [markerchun](https://github.com/Riho-He/open-gfx100ii/issues/3#issuecomment-7904801707) for the NR algorithm, translations and measurements, [Yuqian-Shi](https://github.com/Riho-He/open-gfx100ii/pull/4) for the recovery fix, and [xpleasediex](https://github.com/Riho-He/open-gfx100ii/issues/5) for reporting the packager setup problem. |
 
 ---
 

@@ -101,6 +101,8 @@ REQUIRED_FILES = (
     "tools/fraw-tool/Cargo.toml",
     "tools/fraw-tool/src/main.rs",
     "tools/fraw-tool/src/ljpeg_sof3.rs",
+    "tools/fraw-tool/src/nr.rs",
+    "tools/fraw-tool/locales.json",
     "tools/fraw-tool/gui.py",
     "tools/fraw-tool/gui.html",
 )
