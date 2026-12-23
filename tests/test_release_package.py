@@ -194,11 +194,13 @@ class TestTargets(unittest.TestCase):
         with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
             parser.parse_args(["--target", "r2"])
 
-        # Verify 6-in-1 budget fits and reserved slots are blocked from direct build
+        # Verify 6-in-1 budget fits without RX spill and reserved slots are blocked from direct build
         b_full = compute_budget(LIVE_MODULE_IDS)
         self.assertTrue(b_full["can_build_now"])
         self.assertTrue(b_full["fits_ffboot"])
-        self.assertEqual(b_full["sec4_rx"]["free"] - b_full["sec4_data"]["spill_to_rx"], 12)
+        self.assertEqual(b_full["sec4_data"]["spill_to_rx"], 0)
+        self.assertGreaterEqual(b_full["sec4_rx"]["free"], 64)
+        self.assertGreaterEqual(b_full["sec4_data"]["free"], 8)
         b_res = compute_budget(["shutter-180", "af-v7-serial"])
         self.assertFalse(b_res["can_build_now"])
 
@@ -207,6 +209,102 @@ class TestTargets(unittest.TestCase):
         comp = lzss_2bit_compress(sample)
         ip = lzss_2bit_verify_inplace(comp, sample, cave_cap=len(sample) + 64)
         self.assertTrue(ip["ok"])
+
+    def test_raw_a_codegen_headroom_and_no_rodata(self):
+        """Regression test: RAW-A C codegen must emit zero .rodata and keep wide cave headroom across toolchains."""
+        import subprocess
+        from elftools.elf.elffile import ELFFile
+        from src.raw_a.builder import (
+            CAVE_BASE,
+            CAVE_SIZE_RA_ONLY,
+            CAVE_SIZE_WITH_HDMI,
+            FW_PROFILES,
+            make_raw_a_v10_c,
+        )
+        from src.raw_a.compiler import compile_and_link_c
+        from src.raw_a.lzss import lzss_2bit_compress, lzss_2bit_verify_inplace
+
+        for ver, prof in FW_PROFILES.items():
+            c_src = make_raw_a_v10_c(fw_ver_num=prof["fw_ver_num"])
+            linked = compile_and_link_c(
+                c_src,
+                extern_syms=prof["external_calls"],
+                cave_va=CAVE_BASE,
+                cave_cap=CAVE_SIZE_RA_ONLY,
+            )
+            ro_secs = [sec["name"] for sec in linked["layout"] if not sec["is_exec"]]
+            self.assertEqual(ro_secs, [], f"v{ver} emitted unexpected non-exec sections: {ro_secs}")
+            self.assertLessEqual(
+                linked["size"],
+                CAVE_SIZE_RA_ONLY - 160,
+                f"v{ver} RAW-A cave headroom too tight: {linked['size']} / {CAVE_SIZE_RA_ONLY} B",
+            )
+            self.assertLessEqual(linked["size"] + 168 + 32, CAVE_SIZE_WITH_HDMI)
+
+            comp = lzss_2bit_compress(linked["bytes"])
+            pad = (4 - (len(comp) % 4)) % 4
+            self.assertLessEqual(len(comp) + pad, 3040)
+            ip = lzss_2bit_verify_inplace(comp, linked["bytes"], cave_cap=CAVE_SIZE_RA_ONLY - pad)
+            self.assertTrue(ip["ok"])
+            self.assertGreaterEqual(ip["min_gap_bytes"], 128)
+
+        # Simulate stricter cross-toolchain codegen variants (-mno-outline, -mcpu=cortex-a53)
+        c_src = make_raw_a_v10_c(fw_ver_num=250)
+        base_cmd = [
+            "clang", "--target=aarch64-none-elf", "-Oz", "-mgeneral-regs-only",
+            "-fomit-frame-pointer", "-ffreestanding", "-fno-builtin",
+            "-fno-stack-protector", "-fno-jump-tables", "-fno-unwind-tables",
+            "-fno-asynchronous-unwind-tables", "-ffunction-sections", "-fdata-sections",
+            "-Wall", "-Wextra", "-Werror", "-c",
+        ]
+        for extra in (["-mno-outline"], ["-mcpu=cortex-a53"]):
+            with tempfile.TemporaryDirectory(prefix="ogfx_raw_a_var_") as td:
+                sp = Path(td) / "payload.c"
+                op = Path(td) / "payload.o"
+                sp.write_text(c_src, encoding="utf-8")
+                subprocess.run(base_cmd + extra + [str(sp), "-o", str(op)], check=True)
+                with op.open("rb") as f:
+                    elf = ELFFile(f)
+                    total = 0
+                    for sec in elf.iter_sections():
+                        if (sec.header.sh_flags & 0x2) and sec.data_size > 0:
+                            align = max(4, sec.header.sh_addralign)
+                            total = (total + align - 1) & ~(align - 1)
+                            total += sec.data_size
+                    total = (total + 3) & ~3
+                self.assertLessEqual(
+                    total,
+                    CAVE_SIZE_RA_ONLY - 128,
+                    f"Variant {extra} headroom too tight: {total} / {CAVE_SIZE_RA_ONLY} B",
+                )
+
+    def test_compiler_extra_relocations_and_audit(self):
+        """Ensure ADR/CONDBR19/TSTBR14 cross-section relocations resolve accurately and stay audited."""
+        from src.raw_a.compiler import compile_and_link_c
+
+        c_src = """
+        #include <stdint.h>
+        __attribute__((naked)) void target_fn(void) {
+            __asm__ volatile("ret");
+        }
+        __attribute__((naked)) void entry_fn(void) {
+            __asm__ volatile(
+                "adr x0, target_fn\\n"
+                "cbz w1, target_fn\\n"
+                "tbz w2, #0, target_fn\\n"
+                "ret\\n"
+            );
+        }
+        """
+        linked = compile_and_link_c(c_src, extern_syms={}, cave_va=0x02D13060, cave_cap=128)
+        target_va = linked["symbols"]["target_fn"]
+        entry_va = linked["symbols"]["entry_fn"]
+        self.assertEqual(disasm_one(entry_va, struct.unpack_from("<I", linked["bytes"], entry_va - 0x02D13060)[0]),
+                         f"adr x0, #{target_va:#x}")
+        self.assertEqual(disasm_one(entry_va + 4, struct.unpack_from("<I", linked["bytes"], entry_va + 4 - 0x02D13060)[0]),
+                         f"cbz w1, #{target_va:#x}")
+        self.assertEqual(disasm_one(entry_va + 8, struct.unpack_from("<I", linked["bytes"], entry_va + 8 - 0x02D13060)[0]),
+                         f"tbz w2, #0, #{target_va:#x}")
 
 
 class TestOptionalEndToEndBuild(unittest.TestCase):
@@ -229,7 +327,7 @@ class TestOptionalEndToEndBuild(unittest.TestCase):
                 set(receipt_250["manifests"].keys()),
                 {"opengate-24p", "oversampled-4k", "shutter-180", "fast-waveform", "hdmi-4x3", "raw-a", "r3", "full"},
             )
-            self.assertEqual(receipt_250["manifests"]["r3"]["total_words"], 911)
+            self.assertEqual(receipt_250["manifests"]["r3"]["total_words"], 917)
             self.assertEqual(receipt_250["manifests"]["r3"]["wave_ms"], 30)
             self.assertEqual(receipt_250["manifests"]["fast-waveform"]["words"], 45)
             self.assertEqual(receipt_250["manifests"]["fast-waveform"]["wave_ms"], 30)
@@ -242,8 +340,8 @@ class TestOptionalEndToEndBuild(unittest.TestCase):
             )
 
             self.check_video_targets(receipt_250, (
-                "f14817797a866f48cbcbc9fd0f50e97956a73c210f48fd8a1f2b1125f2bde8c8",
-                "ab5e42754d4af9e03e63b37436d435e9436133dd36fe2f77511569cb1c92032d",
+                "fa8938c8c48915adb46105e0aa64df490e6fc96fb6ffce9652331d10b424a7f6",
+                "0d3e2431141e1495f54195bcf8a32d25d0f4c5ef6d572661c49b3bd6fd12c5c8",
             ))
 
             # Also verify `--features` modular customizer without ETERNA (4K RAW + 180° Shutter)
@@ -289,8 +387,8 @@ class TestOptionalEndToEndBuild(unittest.TestCase):
                     "2e1e5bb427039377ba2cf24d6841e5e3df51e971ce58cf3900f7487262def02b",
                 )
                 self.check_video_targets(receipt_251, (
-                    "a738419b81dab7a9b3504f001f09d0799b2bc9c15a3eb2a65a260f798bfb40a4",
-                    "1b2b5b46dc51ab289d4449cf90a1dc3bf96d1fa33b0752a510559442f6e3fded",
+                    "9112aee0e40ed6d585fda2d7ec367e17a368280993c87263386d25cabbf8ea59",
+                    "14bf317fafe1fc4a08f1df8765d2058bcaa2c79d1666ec3adb97b478452a8bf5",
                 ))
 
     def check_video_targets(self, receipt, digests):

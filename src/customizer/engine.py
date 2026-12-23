@@ -2,7 +2,7 @@
 
 Composes ANY non-empty subset of the 6 live modules (63 subsets x 2 firmware versions = 126 builds)
 directly from user-supplied official Fujifilm `.DAT` firmware updaters with 0 B address conflict:
-  1. `og-24p`         : Full-sensor 4:3 Open Gate 3840x2880 (23.98P / 24.00P)
+  1. `og-24p`         : Full-sensor 4:3 Open Gate 3840x2880 (23.98P / 24.00P / 25.00P / 29.97P)
   2. `oversampled-4k` : 8K 1x1 -> 4K (23.98..29.97P) hardware RZL2 oversampling
   3. `shutter-180`    : Reload-safe 180-deg shutter angle auto-follow (with 1/60 dial fix)
   4. `fast-waveform`  : 30 ms (up to 30 fps) all-scopes refresh (Waveform, White/RGB Parade, Vectorscope)
@@ -37,7 +37,7 @@ from ..fast_waveform.builder import (
 )
 from ..firmware_dat import FirmwareImage
 from ..hdmi_monitor.builder import HDMI_LEAF_BASE, HDMI_SITE, assemble_hdmi_leaf
-from ..opengate_24p import OG_SEC5_TERMINATOR, build_opengate_24p
+from ..opengate_24p import OG_SEC5_TERMINATOR, OG_SEC6_TERMINATOR, build_opengate_24p
 from ..oversampled_4k import build_oversampled_4k
 from ..raw_a.builder import (
     BSS_BASE,
@@ -93,12 +93,12 @@ FEATURE_ALIASES: Dict[str, str] = {
 MODULE_CATALOG: Tuple[Dict[str, Any], ...] = (
     {
         "id": "og-24p",
-        "name": "Open Gate 24P",
+        "name": "Open Gate 4:3",
         "category": "video",
         "buildable": True,
-        "evidence": "原功能实机已验，坏点、校正中心、光学黑区和 GF 镜头修正已通过离线验证",
-        "summary": "满幅 4:3 3840×2880（23.98P / 24P，借用 35mm 4.8K 3:2，含 PDAF / 机内回放）",
-        "sec4_rx_bytes": 2180,  # 136 B pre-cave + [0x016F5400, 0x016F5BFC), including terminators
+        "evidence": "四帧率 v2.50 实机通过（v2.51 双版本离线验真）",
+        "summary": "满幅 4:3 3840×2880（23.98P / 24P / 25P / 29.97P，借用 35mm 4.8K 3:2，ProRes / H.265 + 防抖 + F-Log2 / PDAF / 机内回放）",
+        "sec4_rx_bytes": 2184,  # 136 B pre-cave + [0x016F5400, 0x016F5C00), including terminators
         "sec4_data_bytes": 0,
         "sec5_caves": {},
         "bss_bytes": 0,
@@ -153,7 +153,7 @@ MODULE_CATALOG: Tuple[Dict[str, Any], ...] = (
         "category": "video",
         "buildable": True,
         "evidence": "已就绪 (v2.50 / v2.51)",
-        "summary": "Open Gate 23.98/24P 外接普通 HDMI 监看保持 4:3 等比例居中、左右等宽黑边（FHD/UHD）",
+        "summary": "Open Gate 23.98/24/25/29.97P 外接普通 HDMI 监看保持 4:3 等比例居中、左右等宽黑边（FHD/UHD）",
         "sec4_rx_bytes": 328,
         "sec4_data_bytes": 0,
         "sec5_caves": {},
@@ -167,10 +167,10 @@ MODULE_CATALOG: Tuple[Dict[str, Any], ...] = (
         "category": "raw",
         "buildable": True,
         "evidence": "已测通过 · 日常可用",
-        "summary": "机内 12-bit 无压缩 Bayer RAW12（Open Gate + 4K · 无机内开关，录影必同步写 RAW + .MOV，纯拍 ProRes 请勿勾选；fraw-tool 支持 SOF3 无损压缩）",
+        "summary": "机内 12-bit 无压缩 Bayer RAW12（Open Gate 23.98/24/25P + 4K 23.98–29.97P；Open Gate 29.97P 自动保护跳过以防丢帧，仅录 .MOV；纯拍 ProRes 请勿勾选）",
         "sec4_rx_bytes": 460,     # 368 B LZSS helper + 92 B boot_meta
-        "sec4_data_bytes": 3052,  # lzss_2bit_opt across 3 Section-4 tails
-        "sec5_caves": {"V12C": 3736},
+        "sec4_data_bytes": 2988,  # lzss_2bit_opt across 3 Section-4 tails (4 B aligned)
+        "sec5_caves": {"V12C": 3560},
         "bss_bytes": 1920,
         "compact_bss_bytes": 960,
         "needs_eterna": False,
@@ -347,7 +347,7 @@ def compute_budget(features: Sequence[str], *, compact_raw_bss: bool = False) ->
     if not canon:
         notes.append("请至少勾选 1 个模块。")
     if has_hdmi and not has_og:
-        notes.append("提示：Open Gate HDMI 4:3 居中监看仅在 Open Gate 23.98/24P 档位下生效，建议同时勾选 Open Gate 24P。")
+        notes.append("提示：Open Gate HDMI 4:3 居中监看仅在 Open Gate 23.98/24/25/29.97P 档位下生效，建议同时勾选 Open Gate 4:3。")
     if reserved_sel:
         notes.append(f"包含未来研究预留插槽（{', '.join(reserved_sel)}）：仅做空间预算推演，无法直接打包。")
     if spill_to_rx > 0 and not sec4_over:
@@ -600,7 +600,7 @@ def compose_custom_manifest(
     # Null headers are stock zero words, absent from the patch manifest.
     # Reject an otherwise "free" allocation over a table terminator.
     if has_og:
-        terminators = [OG_SEC5_TERMINATOR, 0x016F5A08]
+        terminators = [OG_SEC5_TERMINATOR, OG_SEC6_TERMINATOR]
         if has_os4k:
             terminators.append(0x016F5C84)
         for address in terminators:

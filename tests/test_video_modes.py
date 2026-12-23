@@ -10,9 +10,31 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from src.aarch64 import enc_bl
 from src.bundle_r3 import build_r3_video_quartet
+from src.customizer.engine import LIVE_MODULE_IDS, compose_custom_manifest
 from src.firmware_dat import FirmwareImage, SUPPORTED_FIRMWARES, load_firmware_image
-from src.opengate_24p import build_opengate_24p, read_eterna_rows
+from src.hdmi_monitor.builder import HDMI_LEAF_BASE, HDMI_SITE, assemble_hdmi_leaf, assemble_hdmi_sec5_runtime
+from src.opengate_24p import (
+    OG_SEC5_TERMINATOR,
+    OG_SEC6_TERMINATOR,
+    build_opengate_24p,
+    read_eterna_rows,
+)
+from src.raw_a.builder import (
+    BSS_BASE as RAW_BSS_BASE,
+    CAVE_BASE as RAW_CAVE_BASE,
+    FW_PROFILES as RAW_FW_PROFILES,
+    RA5A_MAGIC,
+    VA_CCD_ID,
+    VA_MOVIE_CTX_PTR,
+    VA_RECMR_POOL_TBL,
+    VA_RECMR_PROFILE,
+    VA_RECMR_RING_PTRS,
+    VA_UI_MOVIE_FPS,
+    compile_raw_a_recorder,
+)
+from src.shutter_180.builder import STATE_VA as SHUTTER_STATE_VA, build_shutter_180
 from src.video_layout import video_layout
 
 
@@ -78,9 +100,9 @@ class TestVideoModes(unittest.TestCase):
         from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_ARM
         from unicorn.arm64_const import (
             UC_ARM64_REG_PC, UC_ARM64_REG_SP, UC_ARM64_REG_X0, UC_ARM64_REG_X1,
-            UC_ARM64_REG_X2, UC_ARM64_REG_X3, UC_ARM64_REG_X5, UC_ARM64_REG_X19,
-            UC_ARM64_REG_X20, UC_ARM64_REG_X21,
-            UC_ARM64_REG_X30,
+            UC_ARM64_REG_X2, UC_ARM64_REG_X3, UC_ARM64_REG_X4, UC_ARM64_REG_X5,
+            UC_ARM64_REG_X6, UC_ARM64_REG_X19, UC_ARM64_REG_X20, UC_ARM64_REG_X21,
+            UC_ARM64_REG_X24, UC_ARM64_REG_X25, UC_ARM64_REG_X28, UC_ARM64_REG_X30,
         )
 
         cpu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
@@ -148,14 +170,15 @@ class TestVideoModes(unittest.TestCase):
             self.assertEqual(cpu.reg_read(UC_ARM64_REG_X0), ret_val)
             self.assertEqual(cpu.reg_read(UC_ARM64_REG_X19), 0x12345678)
             self.assertEqual(cpu.reg_read(UC_ARM64_REG_SP), 0x02800000)
-        self.assertEqual(len(writes), 176 + 11 * bundle + wave)
+        self.assertEqual(len(writes), 184 + 11 * bundle + wave)
         for addr, val, label in writes:
             self.assertEqual(read(addr), (val,), label)
         # Verify timing_row[113] TROW_AUX0/1/2 match stock GFX row 79 (HTS=494/496 FreqMode=4 / AUX2=408)
         for aux_base in (0x041912E0, 0x04191508, 0x04191730):
             self.assertEqual(read(aux_base + 113 * 4), read(aux_base + 79 * 4))
-        self.assertEqual(read(0x016F58B8, "<2I"), (0, 0))
-        self.assertEqual(read(0x03318710), (0x978F74A4,))  # BL 0x016F59A0
+        self.assertEqual(read(OG_SEC5_TERMINATOR, "<2I"), (0, 0))
+        self.assertEqual(read(OG_SEC6_TERMINATOR, "<2I"), (0, 0))
+        self.assertEqual(read(0x03318710), (enc_bl(0x03318710, 0x016F5928),))  # BL dpc_stub @ 0x016F5928
         self.assertEqual(cpu.mem_read(0x037A66E0, 0x2990), gfx.read(0x037A66E0, 0x2990))
         self.assertEqual(cpu.mem_read(0x032EC2AC, 0x28), gfx.read(0x032EC2AC, 0x28))
         cpu.ctl_flush_tb()  # discard translations made by the pre-install snapshot
@@ -279,8 +302,219 @@ class TestVideoModes(unittest.TestCase):
             self.assertEqual(read(addr, "<HH"), (3840, 2880))
         for row in (54, 55):
             self.assertEqual(read(0x03869608 + row * 8, "<II"), (348, 348))
+        # Pair 52/53 belong to a separate stock mode and MUST remain untouched.
+        for row in (52, 53):
+            self.assertEqual(read(0x03869608 + row * 8, "<II"), gfx.unpack("<II", 0x03869608 + row * 8))
         for row in range(132, 138):
             self.assertEqual(read(0x01C7E638 + row * 64 + 16, "<II"), (3840, 2880))
+
+        # 4-framerate Open Gate verification (23.98P / 24.00P / 25.00P / 29.97P):
+        # 1. UI menu FPS rule matrix (`0x01709CF0`, Row 5 matches Row 6 = 16:9).
+        self.assertEqual(
+            read(0x01709CF0 + 5 * 36, "<9I"),
+            (0x7FFFFFFE, 13, 0x7FFFFFFE, 0x7FFFFFFE, 0x7FFFFFFE, 0x7FFFFFFE, 0x7FFFFFFE, 2, 3),
+        )
+
+        # 2. CCD-pair routing (`0x0340A44C`): 25.00P (0x15ee5) -> 0x15ee3 (Pair 54 -> CCD 348),
+        #    29.97P (0x15ee6) -> 0x15ee4 (Pair 55 -> CCD 348); Pair 52/53 and 16:9 untouched.
+        for row_idx, want_ek in (
+            (74064, 0x15EE3), (74066, 0x15EE4), (74068, 0x15EE3), (74070, 0x15EE4),
+            (74088, 0x15EE3), (74090, 0x15EE4),
+            (72584, 0x15EC5), (72586, 0x15EC6), (72588, 0x15EC7), (72590, 0x15EC8),
+            (73784, 0x15EDD), (73786, 0x15EDE),
+        ):
+            cpu.reg_write(UC_ARM64_REG_SP, 0x02800000)
+            cpu.reg_write(UC_ARM64_REG_X30, ret)
+            cpu.reg_write(UC_ARM64_REG_X0, row_idx)
+            cpu.reg_write(UC_ARM64_REG_X1, 0)
+            run(0x0340A44C, ret)
+            self.assertEqual(cpu.reg_read(UC_ARM64_REG_X1) & 0xFFFFFFFF, want_ek, f"0x0340A44C row {row_idx}")
+
+        # 3. Dual-HTS 0.000 ppm sensor timing (`0x034B243C`) + max FPS ceiling (`0x034C30E8`).
+        aux1_key, = read(0x04191508 + 79 * 4)
+        cpu.mem_write(eeprom_va + aux1_key, bytes([2]))
+        cpu.mem_write(eeprom_va + 0x179F0, bytes([0]))
+        cpu.reg_write(UC_ARM64_REG_SP, 0x02800000)
+        cpu.reg_write(UC_ARM64_REG_X30, ret)
+        cpu.reg_write(UC_ARM64_REG_X0, 348)
+        run(0x034C30E8, ret)
+        self.assertEqual(cpu.reg_read(UC_ARM64_REG_X0) & 0xFFFFFFFF, 29970)
+        for fps100, num, den, want_vts, want_v1, want_blank, want_ticks in (
+            (2397, 1001, 24000, 6078, 5844, 2589, 3_003_000),
+            (2400, 1000, 24000, 6072, 5856, 2583, 3_000_000),
+            (2500, 1000, 25000, 5828, 5344, 2339, 2_880_000),
+            (2997, 1001, 30000, 4862, 4576, 1373, 2_402_400),
+        ):
+            arg_va = out_va + 0x400
+            cpu.mem_write(arg_va, struct.pack("<IHHIII", fps100, 1, 0, 2, num, den))
+            cpu.reg_write(UC_ARM64_REG_SP, 0x02800000)
+            cpu.reg_write(UC_ARM64_REG_X30, ret)
+            cpu.reg_write(UC_ARM64_REG_X0, 348)
+            cpu.reg_write(UC_ARM64_REG_X1, arg_va)
+            run(0x034B243C, ret, count=50000)
+            x0, x1 = cpu.reg_read(UC_ARM64_REG_X0), cpu.reg_read(UC_ARM64_REG_X1)
+            vts, blank, v1 = x0 & 0xFFFFFFFF, x0 >> 32, x1 & 0xFFFFFFFF
+            v2 = vts - v1
+            self.assertEqual((vts, v1, blank), (want_vts, want_v1, want_blank))
+            self.assertEqual(vts % 2, 0)
+            self.assertEqual(vts - blank, 3489)
+            self.assertEqual(v1 * 494 + v2 * 496, want_ticks)
+
+        # 4. ProRes & H.265 codec format lookup (`0x015E5EC0`) across all 4 framerates.
+        for aspect in (1, 2):
+            for fps, want_rows in (
+                (1, (359, 360, 361) if aspect == 1 else (371, 372, 373)),
+                (2, (356, 357, 358) if aspect == 1 else (368, 369, 370)),
+                (3, (365, 366, 367)),
+                (4, (362, 363, 364)),
+            ):
+                for tier, want_row in zip((1, 0, 2), want_rows):
+                    cpu.reg_write(UC_ARM64_REG_SP, 0x02800000)
+                    cpu.reg_write(UC_ARM64_REG_X30, ret)
+                    for r, v in zip(
+                        (UC_ARM64_REG_X0, UC_ARM64_REG_X1, UC_ARM64_REG_X2, UC_ARM64_REG_X3,
+                         UC_ARM64_REG_X4, UC_ARM64_REG_X5, UC_ARM64_REG_X6),
+                        (2, tier, aspect, 15, fps, fps, 21),
+                    ):
+                        cpu.reg_write(r, v)
+                    run(0x015E5EC0 + shift, ret, count=50000)
+                    self.assertEqual(cpu.reg_read(UC_ARM64_REG_X0) & 0xFFFFFFFF, want_row, (aspect, fps, tier))
+            for fps in (1, 2, 3, 4):
+                for br_tier in (7, 5, 4, 3, 2):
+                    cpu.reg_write(UC_ARM64_REG_SP, 0x02800000)
+                    cpu.reg_write(UC_ARM64_REG_X30, ret)
+                    for r, v in zip(
+                        (UC_ARM64_REG_X0, UC_ARM64_REG_X1, UC_ARM64_REG_X2, UC_ARM64_REG_X3,
+                         UC_ARM64_REG_X4, UC_ARM64_REG_X5, UC_ARM64_REG_X6),
+                        (0, 4, aspect, 15, fps, 255, br_tier),
+                    ):
+                        cpu.reg_write(r, v)
+                    run(0x015E5EC0 + shift, ret, count=50000)
+                    row_idx = cpu.reg_read(UC_ARM64_REG_X0) & 0xFFFFFFFF
+                    self.assertTrue(140 <= row_idx <= 159, (aspect, fps, br_tier, row_idx))
+
+        # 5. HDMI output mode selectors (Sec4 `0x014066DC` & Sec5 `0x02F370F4`) at 25P & 29.97P.
+        write(0x0297C6E4, 0)
+        for fps, aspect, want_w5, want_w4 in (
+            (3, 1, 0xEA, 0xF2), (3, 2, 0xEA, 0xF2), (3, 3, 0xE3, 0xE3),
+            (4, 1, 0xEB, 0xF3), (4, 2, 0xEB, 0xF3), (4, 3, 0xE3, 0xE3),
+        ):
+            write(0x0297C690, fps)
+            write(0x0297C144, aspect)
+            run(0x014066DC, 0x014069C8)
+            self.assertEqual(
+                (cpu.reg_read(UC_ARM64_REG_X5) & 0xFFFFFFFF, cpu.reg_read(UC_ARM64_REG_X4) & 0xFFFFFFFF),
+                (want_w5, want_w4),
+                ("sec4_hdmi", fps, aspect),
+            )
+            cpu.reg_write(UC_ARM64_REG_X19, fps)
+            want_end = 0x02F36FF4 if aspect <= 2 else 0x02F36CA8
+            run(0x02F370F4, want_end)
+            if aspect <= 2:
+                self.assertEqual(
+                    (cpu.reg_read(UC_ARM64_REG_X4) & 0xFFFFFFFF, cpu.reg_read(UC_ARM64_REG_X5) & 0xFFFFFFFF),
+                    (want_w5, want_w4),
+                    ("sec5_hdmi", fps, aspect),
+                )
+            else:
+                self.assertEqual(cpu.reg_read(UC_ARM64_REG_X4) & 0xFFFFFFFF, 0xE3)
+
+        # 6. S1/AF-ON FOV Crop Fix (`0x03302C24` / `s_fov`) for all 4 Open Gate framerates + misses
+        #    (explicitly confirming stock 35mm 4.8K 16:9 `aspect=2` is NOT hijacked at any framerate).
+        for ccd, mode, slot, aspect, fps, w19, want_hit in (
+            (348, 0, 0, 0, 0, 0x13, True),
+            (413, 0x2D, 15, 1, 1, 0x13, True),
+            (413, 0x2D, 15, 1, 2, 0x13, True),
+            (413, 0x2D, 15, 1, 3, 0x13, True),
+            (413, 0x2D, 15, 1, 4, 0x13, True),
+            (413, 0x2D, 15, 2, 1, 0x13, False),
+            (413, 0x2D, 15, 2, 2, 0x13, False),
+            (413, 0x2D, 15, 2, 3, 0x13, False),
+            (413, 0x2D, 15, 2, 4, 0x13, False),
+            (356, 0x2D, 15, 2, 3, 0x13, False),
+            (355, 0x2D, 15, 2, 4, 0x13, False),
+            (413, 0x2D, 15, 1, 0, 0x13, False),
+            (413, 0x2D, 15, 1, 5, 0x13, False),
+            (413, 0x2D, 15, 1, 6, 0x13, False),
+            (413, 0x2D, 16, 1, 3, 0x13, False),
+            (413, 0x00, 15, 1, 3, 0x13, False),
+            (348, 0x2D, 15, 1, 3, 0x12, False),
+        ):
+            write(0x05873938, ccd)
+            write(0x0297C028, mode)
+            write(0x0297C13C, slot)
+            write(0x0297C144, aspect)
+            write(0x0297C690, fps)
+            cpu.reg_write(UC_ARM64_REG_X19, w19)
+            run(0x03302C24, 0x03302C34 if want_hit else 0x03302C28)
+
+        # 7. Compact PDAF stubs s3..s9 (hit for CCD 348, exact passthrough for CCD 311).
+        et_5190_va, et_5330_va = 0x016F5998, 0x016F59A8
+        ctx_va = out_va + 0x500
+        for site, end_pc, ccd_reg, ccd_mem_off, dst_reg, zero_reg, ptr_reg, want_va in (
+            (0x0350DC98, 0x0350DC9C, UC_ARM64_REG_X21, None, UC_ARM64_REG_X2, UC_ARM64_REG_X0, UC_ARM64_REG_X1, et_5330_va),
+            (0x03511870, 0x03511874, UC_ARM64_REG_X25, None, UC_ARM64_REG_X2, UC_ARM64_REG_X3, UC_ARM64_REG_X1, et_5330_va),
+            (0x03511940, 0x03511944, UC_ARM64_REG_X25, None, UC_ARM64_REG_X3, UC_ARM64_REG_X0, UC_ARM64_REG_X2, et_5190_va),
+            (0x0351244C, 0x03512450, UC_ARM64_REG_X21, 0x40, UC_ARM64_REG_X2, UC_ARM64_REG_X0, UC_ARM64_REG_X1, et_5190_va),
+            (0x03512484, 0x03512488, UC_ARM64_REG_X21, 0x40, UC_ARM64_REG_X2, UC_ARM64_REG_X0, UC_ARM64_REG_X1, et_5330_va),
+            (0x03514930, 0x03514934, UC_ARM64_REG_X21, 0x40, UC_ARM64_REG_X2, UC_ARM64_REG_X1, UC_ARM64_REG_X0, et_5330_va),
+            (0x0352A8E0, 0x0352A8E4, UC_ARM64_REG_X28, 0x14, UC_ARM64_REG_X2, UC_ARM64_REG_X0, UC_ARM64_REG_X1, et_5190_va),
+        ):
+            for ccd in (348, 311):
+                if ccd_mem_off is None:
+                    cpu.reg_write(ccd_reg, ccd)
+                else:
+                    cpu.reg_write(ccd_reg, ctx_va)
+                    write(ctx_va + ccd_mem_off, ccd)
+                cpu.reg_write(zero_reg, 0x1000)
+                cpu.reg_write(ptr_reg, 0x2000)
+                run(site, end_pc)
+                if ccd == 348:
+                    self.assertEqual(cpu.reg_read(dst_reg), want_va, (hex(site), ccd))
+                    self.assertEqual(cpu.reg_read(zero_reg), 0, (hex(site), ccd))
+                else:
+                    self.assertEqual(cpu.reg_read(dst_reg), 0x3000, (hex(site), ccd))
+
+        # 8. E3 hardware-freeze fixes:
+        #    (a) RECCONT `0x0316A96C` (`0x0316B31C`): aspect=1 at 23.98/24/25/29.97P -> 0x1B/0x1E/0x21/0x24 (no 0x7F deadlock)
+        for aspect in (1, 2):
+            for fps, want_prio in ((1, 0x1B), (2, 0x1E), (3, 0x21), (4, 0x24)):
+                cpu.reg_write(UC_ARM64_REG_SP, 0x02800000)
+                cpu.reg_write(UC_ARM64_REG_X1, aspect)
+                cpu.reg_write(UC_ARM64_REG_X21, fps)
+                run(0x0316B318, 0x0316A998)
+                self.assertEqual(cpu.reg_read(UC_ARM64_REG_X0) & 0xFFFFFFFF, want_prio, (aspect, fps))
+        #    (b) Sec5 ProRes lookup `0x02D626EC`: aspect=1 at 23.98/24P keep 359..361/356..358; 25/29.97P reach 0x02D62740
+        for fps, prof, want_end, want_idx in (
+            (1, 0, 0x02D619A4, 0x168), (1, 1, 0x02D619A4, 0x167), (1, 2, 0x02D619A4, 0x169),
+            (2, 0, 0x02D619A4, 0x165), (2, 1, 0x02D619A4, 0x164), (2, 2, 0x02D619A4, 0x166),
+            (3, 0, 0x02D62740, None), (4, 0, 0x02D62740, None),
+        ):
+            cpu.reg_write(UC_ARM64_REG_X21, fps)
+            cpu.reg_write(UC_ARM64_REG_X24, prof)
+            run(0x02D626DC, want_end)
+            if want_idx is not None:
+                self.assertEqual(cpu.reg_read(UC_ARM64_REG_X0) & 0xFFFFFFFF, want_idx, (fps, prof))
+        #    (c) Dynamic CCD 348 fps_tier (`0x03337A10`, `0x03337A44`, `0x03337AE4`) + non-348 stock preservation
+        for ui_fps, want_num, want_den, want_tier in (
+            (1, 24, 2400, 5), (2, 24, 2400, 5), (3, 25, 2500, 6), (4, 30, 3000, 8), (0, 24, 2400, 5),
+        ):
+            write(0x0297C690, ui_fps)
+            for fn, want in ((0x03337A10, want_num), (0x03337A44, want_den), (0x03337AE4, want_tier)):
+                cpu.reg_write(UC_ARM64_REG_X0, 0xDEADBEEF00000000 | 348)
+                cpu.reg_write(UC_ARM64_REG_X3, 0xCAFEBABE)
+                cpu.reg_write(UC_ARM64_REG_X30, ret)
+                run(fn, ret)
+                self.assertEqual(cpu.reg_read(UC_ARM64_REG_X0) & 0xFFFFFFFF, want, (ui_fps, hex(fn)))
+                self.assertEqual(cpu.reg_read(UC_ARM64_REG_X3), 0xCAFEBABE)
+        # Stock CCDs 345 (30fps), 346 (25fps), 347 (24fps) must remain 100% untouched regardless of UI FPS
+        write(0x0297C690, 4)
+        for ccd, want_num, want_den, want_tier in ((345, 30, 3000, 8), (346, 25, 2500, 6), (347, 24, 2400, 5)):
+            for fn, want in ((0x03337A10, want_num), (0x03337A44, want_den), (0x03337AE4, want_tier)):
+                cpu.reg_write(UC_ARM64_REG_X0, 0x123400000000 | ccd)
+                cpu.reg_write(UC_ARM64_REG_X30, ret)
+                run(fn, ret)
+                self.assertEqual(cpu.reg_read(UC_ARM64_REG_X0) & 0xFFFFFFFF, want, (ccd, hex(fn)))
         if wave:
             # Verify direct convergence hook at 0x034DC9B0 (all active scope modes) and ADRP x0 restoration
             for raw in (0, 1, 29, 30, 31, 200, 0xFFFF):
@@ -324,3 +558,178 @@ class TestVideoModes(unittest.TestCase):
                 cpu.reg_write(UC_ARM64_REG_X21, aspect)
                 run(0x015E8164 + shift, 0x015E8168 + shift)
                 self.assertEqual(cpu.reg_read(UC_ARM64_REG_X21), box << 4)
+
+
+@unittest.skipUnless(os.getenv("GFX_FIRMWARE_DIR") and importlib.util.find_spec("unicorn"),
+                     "Set GFX_FIRMWARE_DIR and install Unicorn for offline replay")
+class TestFourFpsCoupledModules(unittest.TestCase):
+    """Dual-version Unicorn verification for HDMI 4:3, 180-deg shutter, RAW-A 29.97P guard, and 63x2 coexistence."""
+
+    def test_hdmi_shutter_raw_a_and_all_subsets(self):
+        from unicorn import Uc, UC_ARCH_ARM64, UC_HOOK_CODE, UC_MODE_ARM
+        from unicorn.arm64_const import (
+            UC_ARM64_REG_PC, UC_ARM64_REG_SP, UC_ARM64_REG_X0, UC_ARM64_REG_X1,
+            UC_ARM64_REG_X3, UC_ARM64_REG_X19, UC_ARM64_REG_X22, UC_ARM64_REG_X30,
+        )
+
+        folder = Path(os.environ["GFX_FIRMWARE_DIR"])
+        et = load_firmware_image("eterna55", firmware_dir=folder)
+        ret_va = 0x02701000
+
+        for version in ("2.50", "2.51"):
+            if version == "2.51" and not (folder / "GFX100II_v2.51_GXUP0006.DAT").is_file():
+                continue
+            gfx = load_firmware_image(f"gfx100ii-{version}", firmware_dir=folder)
+
+            # 1. HDMI 4:3 (both standalone leaf & compact 6-in-1 Section-5 runtime) across all 4 OG framerates
+            leaf_blob, leaf_branch, _, _ = assemble_hdmi_leaf(gfx, cave_addr=HDMI_LEAF_BASE, next_target=None)
+            rt_va = RAW_CAVE_BASE + 3744
+            rt_blob, _, rt_branch = assemble_hdmi_sec5_runtime(gfx, rt_va)
+            for variant, base_va, blob, branch_word in (
+                ("leaf", HDMI_LEAF_BASE, leaf_blob, leaf_branch),
+                ("sec5_runtime", rt_va, rt_blob, rt_branch),
+            ):
+                cpu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+                cpu.mem_map(0x01000000, 0x06000000)
+                cpu.mem_write(base_va, blob)
+                cpu.mem_write(HDMI_SITE, struct.pack("<I", branch_word))
+                sp = 0x02800000
+                for fps in (0, 1, 2, 3, 4, 5, 6):
+                    for mode, slot, aspect, raw_out, ch, timing, res_type in (
+                        (0x2D, 15, 1, 0, 2, 0, 0),
+                        (0x2D, 15, 1, 0, 2, 0, 1),
+                        (0x2D, 15, 2, 0, 2, 0, 0),
+                        (0x2D, 15, 1, 1, 2, 0, 0),
+                    ):
+                        cpu.mem_write(0x0297C028, struct.pack("<I", mode))
+                        cpu.mem_write(0x0297C13C, struct.pack("<I", slot))
+                        cpu.mem_write(0x0297C144, struct.pack("<I", aspect))
+                        cpu.mem_write(0x0297C690, struct.pack("<I", fps))
+                        cpu.mem_write(0x0297C6E4, struct.pack("<I", raw_out))
+                        cpu.mem_write(sp + 0x6C, struct.pack("<I", ch))
+                        cpu.mem_write(sp + 0x8C, struct.pack("<I", res_type))
+                        cpu.mem_write(sp + 0x90, struct.pack("<I", timing))
+                        cpu.reg_write(UC_ARM64_REG_SP, sp)
+                        cpu.reg_write(UC_ARM64_REG_X1, 0x11110000)
+                        cpu.reg_write(UC_ARM64_REG_X19, 7)
+                        cpu.emu_start(HDMI_SITE, HDMI_SITE + 4, count=500)
+                        self.assertEqual(cpu.reg_read(UC_ARM64_REG_PC), HDMI_SITE + 4)
+                        expect_hit = (mode == 0x2D and slot == 15 and aspect == 1 and raw_out == 0 and 1 <= fps <= 4)
+                        x1 = cpu.reg_read(UC_ARM64_REG_X1)
+                        w19 = cpu.reg_read(UC_ARM64_REG_X19) & 0xFFFFFFFF
+                        if expect_hit:
+                            self.assertEqual(w19, res_type, (version, variant, fps, res_type))
+                            win = struct.unpack("<4I", cpu.mem_read(x1 + w19 * 36, 16))
+                            want_win = (240, 0, 1440, 1080) if res_type == 0 else (480, 0, 2880, 2160)
+                            self.assertEqual(win, want_win, (version, variant, fps, res_type))
+                        else:
+                            self.assertEqual((x1, w19), (0x11110000, 7), (version, variant, fps, aspect, raw_out))
+
+            # 2. 180-deg shutter follow (`follow.S` filter/select/stamp & manual dial handoff)
+            sh_words, _ = build_shutter_180(gfx, version=version)
+            scpu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+            scpu.mem_map(0x01000000, 0x06000000)
+            for addr, blob in gfx.regions:
+                if addr < 0x02000000:
+                    scpu.mem_write(addr, blob)
+            for w in sh_words:
+                scpu.mem_write(w["address"], struct.pack("<I", w["new"]))
+            scpu.mem_write(0x0297C02C, struct.pack("<I", 2))   # Movie S mode
+            scpu.mem_write(0x02A16180, struct.pack("<I", 1))   # eHsMovieMode OFF
+            scpu.mem_write(0x0297C910, struct.pack("<I", 0))   # HF flickerless OFF
+            scpu.mem_write(0x02A16088, struct.pack("<I", 0))   # not temporary copy
+            scpu.mem_write(SHUTTER_STATE_VA, struct.pack("<I", 0))
+            for prev_fps, new_fps, want_speed in ((2, 3, 44), (3, 4, 45), (4, 1, 43), (1, 2, 43)):
+                scpu.mem_write(0x0297C690, struct.pack("<I", new_fps))
+                scpu.reg_write(UC_ARM64_REG_SP, 0x02800000)
+                scpu.reg_write(UC_ARM64_REG_X19, 0x0297C000)
+                scpu.reg_write(UC_ARM64_REG_X22, prev_fps - 1)
+                scpu.reg_write(UC_ARM64_REG_X0, 35)   # unrelated previous shutter
+                scpu.reg_write(UC_ARM64_REG_X3, 2 | (new_fps << 8) | (35 << 16))
+                scpu.emu_start(0x016EBC84, 0x0141A298, count=200)
+                self.assertEqual(scpu.reg_read(UC_ARM64_REG_X0) & 0xFFFFFFFF, want_speed, (version, prev_fps, new_fps))
+                state_bytes = bytes(scpu.mem_read(SHUTTER_STATE_VA, 4))
+                self.assertEqual(state_bytes, bytes((2, new_fps, 35, want_speed)))
+            # Manual dial turn to 1/125 (50) clears auto target and preserves manual speed on re-entry
+            scpu.reg_write(UC_ARM64_REG_X1, 50)
+            scpu.emu_start(0x01422A58, 0x01422A84, count=200)
+            state_bytes = bytes(scpu.mem_read(SHUTTER_STATE_VA, 4))
+            self.assertEqual((state_bytes[2], state_bytes[3]), (50, 0))
+            scpu.mem_write(0x0297C690, struct.pack("<I", 4))
+            scpu.reg_write(UC_ARM64_REG_X19, 0x0297C000)
+            scpu.reg_write(UC_ARM64_REG_X22, 3)  # same fps (4 - 1 = 3): no transition
+            scpu.reg_write(UC_ARM64_REG_X0, 50)
+            scpu.emu_start(0x016EBC84, 0x0141A298, count=200)
+            self.assertEqual(scpu.reg_read(UC_ARM64_REG_X0) & 0xFFFFFFFF, 50)
+
+            # 3. RAW-A Open Gate 25P allow vs fail-closed 29.97P bandwidth guard (including NULL/stale movie_ctx)
+            compiled_raw = compile_raw_a_recorder(gfx, version=version)
+            raw_syms = compiled_raw["linked"]["symbols"]
+            ext_calls = RAW_FW_PROFILES[version]["external_calls"]
+            for label, ccd_id, fbytes, mctx_va, mc_fps, ui_fps, want_state, want_skip, want_opened in (
+                ("OG_23.98P", 348, 17_635_968, 0x08000000, 1, 1, 1, 0, True),
+                ("OG_24.00P", 348, 17_635_968, 0x08000000, 2, 2, 1, 0, True),
+                ("OG_25.00P", 348, 17_635_968, 0x08000000, 3, 3, 1, 0, True),
+                ("OG_25.00P_null_mctx_ui_ok", 348, 17_635_968, 0, 0, 3, 1, 0, True),
+                ("OG_29.97P_guarded", 348, 17_635_968, 0x08000000, 4, 4, 2, 1, False),
+                ("OG_29.97P_null_mctx_guarded", 348, 17_635_968, 0, 0, 4, 2, 1, False),
+                ("OG_29.97P_stale_mctx_guarded", 348, 17_635_968, 0x08000000, 3, 4, 2, 1, False),
+                ("OG_unknown_fps_fail_closed", 348, 17_635_968, 0, 0, 0, 2, 1, False),
+                ("4K_29.97P_allowed", 311, 13_390_336, 0x08000000, 4, 4, 1, 0, True),
+                ("4K_29.97P_null_mctx_allowed", 311, 13_390_336, 0, 0, 4, 1, 0, True),
+            ):
+                rcpu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+                rcpu.mem_map(0x01000000, 0x06000000)
+                rcpu.mem_map(0x40000000, 0x00100000)
+                rcpu.mem_map(0x08000000, 0x00020000)
+                rcpu.mem_write(RAW_CAVE_BASE, compiled_raw["linked"]["bytes"])
+                rcpu.mem_write(RAW_BSS_BASE + 0x00, struct.pack("<I", RA5A_MAGIC))
+                rcpu.mem_write(RAW_BSS_BASE + 0x30, struct.pack("<I", ccd_id))
+                rcpu.mem_write(RAW_BSS_BASE + 0x34, struct.pack("<I", 1))
+                rcpu.mem_write(RAW_BSS_BASE + 0x5C, struct.pack("<I", fbytes))
+                pool_ptr = 0x03800000
+                ent_va = VA_RECMR_POOL_TBL + (10 * 26 + 0x0F) * 32
+                rcpu.mem_write(VA_RECMR_PROFILE, struct.pack("<I", 10))
+                rcpu.mem_write(VA_CCD_ID, struct.pack("<I", ccd_id))
+                rcpu.mem_write(ent_va, struct.pack("<IIQ", 7, 0, pool_ptr))
+                rcpu.mem_write(pool_ptr + 24, struct.pack("<I", 225 * 1024 * 1024))
+                for si in range(7):
+                    rcpu.mem_write(pool_ptr + si * 48 + 8, struct.pack("<Q", 0x1_0000_0000 + si * 0x10000000))
+                aav_hdr = 0x40010000
+                rcpu.mem_write(VA_RECMR_RING_PTRS + 0x0F * 8, struct.pack("<Q", aav_hdr))
+                rcpu.mem_write(aav_hdr, struct.pack("<4I", 0, 0, 0, 7))
+                rcpu.mem_write(VA_MOVIE_CTX_PTR, struct.pack("<Q", mctx_va))
+                if mctx_va:
+                    rcpu.mem_write(mctx_va + 0x3FA0, struct.pack("<I", mc_fps))
+                rcpu.mem_write(VA_UI_MOVIE_FPS, struct.pack("<I", ui_fps))
+
+                opened_paths = []
+                def raw_stub(uc_cpu, addr, _sz, _u):
+                    if addr == ext_calls["fw_recmvf_dmac_copy"]:
+                        uc_cpu.reg_write(UC_ARM64_REG_PC, uc_cpu.reg_read(UC_ARM64_REG_X30))
+                    elif addr == ext_calls["fw_tick_ms"]:
+                        uc_cpu.reg_write(UC_ARM64_REG_X0, 1000)
+                        uc_cpu.reg_write(UC_ARM64_REG_PC, uc_cpu.reg_read(UC_ARM64_REG_X30))
+                    elif addr == ext_calls["fw_fs_open_nondcf"]:
+                        mode_arg = uc_cpu.reg_read(UC_ARM64_REG_X1) & 0xFFFFFFFF
+                        out_fd_ptr = uc_cpu.reg_read(UC_ARM64_REG_X3)
+                        if mode_arg == 0:
+                            uc_cpu.reg_write(UC_ARM64_REG_X0, 1)
+                        else:
+                            opened_paths.append(bytes(uc_cpu.mem_read(uc_cpu.reg_read(UC_ARM64_REG_X0), 13)).decode("ascii", "replace"))
+                            uc_cpu.mem_write(out_fd_ptr, struct.pack("<I", 42))
+                            uc_cpu.reg_write(UC_ARM64_REG_X0, 0)
+                        uc_cpu.reg_write(UC_ARM64_REG_PC, uc_cpu.reg_read(UC_ARM64_REG_X30))
+                rcpu.hook_add(UC_HOOK_CODE, raw_stub)
+                rcpu.reg_write(UC_ARM64_REG_SP, 0x02800000)
+                rcpu.reg_write(UC_ARM64_REG_X30, ret_va)
+                rcpu.reg_write(UC_ARM64_REG_X0, 0)
+                rcpu.emu_start(raw_syms["ra10_hook_recmvf_dmac_copy"], ret_va, count=20000)
+                stream_state, skip_reason = struct.unpack("<2I", rcpu.mem_read(RAW_BSS_BASE + 0x20, 8))
+                self.assertEqual((stream_state, skip_reason, bool(opened_paths)), (want_state, want_skip, want_opened), (version, label))
+
+            # 4. All 63 non-empty module subsets compose with zero address/terminator conflict
+            for mask in range(1, 1 << len(LIVE_MODULE_IDS)):
+                feats = [m for i, m in enumerate(LIVE_MODULE_IDS) if mask & (1 << i)]
+                res = compose_custom_manifest(gfx, et, version, feats, cached_raw=compiled_raw)
+                self.assertEqual(len(res["words"]), len({w["address"] for w in res["words"]}), (version, feats))

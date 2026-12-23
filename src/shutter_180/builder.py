@@ -12,6 +12,7 @@ import io
 import shutil
 import struct
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Dict, List, Tuple
 
@@ -99,21 +100,28 @@ def assemble_follow_s() -> Dict[int, bytes]:
     if clang_bin is None:
         raise RuntimeError(
             "`clang` is required on PATH to assemble `src/shutter_180/follow.S` "
-            "(macOS: `xcode-select --install`, Linux: `apt install clang`)."
+            "(macOS: `xcode-select --install`, Linux: `sudo apt install clang`, "
+            "Windows: `winget install LLVM.LLVM`)."
         )
-    obj_bytes = subprocess.check_output(
-        [
-            clang_bin,
-            "-target",
-            "aarch64-none-elf",
-            "-x",
-            "assembler",
-            "-c",
-            str(FOLLOW_ASM),
-            "-o",
-            "-",
-        ]
-    )
+    with tempfile.TemporaryDirectory(prefix="ogfx_shutter_") as td:
+        obj_path = Path(td) / "follow.o"
+        proc = subprocess.run(
+            [
+                clang_bin,
+                "--target=aarch64-none-elf",
+                "-x",
+                "assembler",
+                "-c",
+                str(FOLLOW_ASM),
+                "-o",
+                str(obj_path),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"clang assemble failed for follow.S:\n{proc.stderr}")
+        obj_bytes = obj_path.read_bytes()
     elf = ELFFile(io.BytesIO(obj_bytes))
     _require(
         not any(s["sh_type"] in ("SHT_REL", "SHT_RELA") for s in elf.iter_sections()),

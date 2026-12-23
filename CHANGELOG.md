@@ -1,5 +1,47 @@
 # 更新日志 · Changelog
 
+## v0.3.4 — 四帧率 Open Gate 实机通过与跨平台构建修复 / 4-Framerate Open Gate & Cross-Platform Build Fixes
+
+| 简体中文 | English |
+| --- | --- |
+| **需要重新制卡吗？** 需要使用 **Open Gate `25P / 29.97P`**，或在 Windows / Linux / Intel Mac / 非 Apple Silicon Clang 上编译含 `raw-a` 组合时遇到 `.rodata.str1.1` 溢出报错的用户，请按机身版本（`v2.50` 或 `v2.51`）重新构建并成对替换 `ffboot.bin` 和 `marble_init.bin`。仅使用电脑端 `fraw-tool` 的用户无需重新编译转码器。 | **Need to rebuild your boot card?** Rebuild and replace `ffboot.bin` and `marble_init.bin` as a pair for your exact firmware (`v2.50` or `v2.51`) if you want **Open Gate `25P / 29.97P`** or hit the `.rodata.str1.1` cave overflow / Clang build error on Windows, Linux, Intel Mac, or other toolchains. `fraw-tool` is unchanged from v0.3.3. |
+| **真 4:3 Open Gate 扩展至四帧率（`23.98 / 24.00 / 25.00 / 29.97P` · v2.50 实机通过）**　在原 `35mm (4.8K 3:2)` 槽位解锁 `25.00P` 与 `29.97P`（从 `50P` 切入自动落到 `25P`，`59.94P` 落到 `29.97P`）。采用 ETERNA 55 `RATE_BANK[81]` 偶数 `VTS=4862` 基准，四档经原厂 `TG_DUAL_HTS_CALC` 均为 **`0.000 ppm` 精确音画锁相**。已在 GFX100 II `v2.50` 实机通过：**四帧率全通、0 ppm 音画锁相、ProRes 422 LT、H.265 4:2:2 10-bit + 防抖（IBIS/DIS）+ F-Log2、暗部横纹消除、黑电平（光学黑区对齐）与原厂 Q 菜单**。 | **True 4:3 Open Gate expanded to 4 framerates (`23.98 / 24.00 / 25.00 / 29.97P`, camera-verified on v2.50).** Unlocks `25.00P` and `29.97P` in the `35mm (4.8K 3:2)` slot (`50P → 25P`, `59.94P → 29.97P`). Uses ETERNA 55's `RATE_BANK[81]` (`VTS=4862`, `HTS=494/496`) for exact **`0.000 ppm` A/V timing** across all four rates. Verified on real GFX100 II `v2.50` hardware: **all 4 framerates, 0 ppm A/V sync, ProRes 422 LT, H.265 4:2:2 10-bit + IBIS/DIS + F-Log2, shadow horizontal banding eliminated, black level (optical black alignment), and stock Q-menu**. |
+| **四帧率冷启动卡死与 IBIS 相位同步修复**　修复 `RECCONT` 总线优先级查表在 `aspect=1` 的 `25P/29.97P` 返回 `0x7F` 导致的开机卡死；为 `CCD 348` 的三处 `fps_tier` 读取入口动态返回 `24 / 25 / 30` 档位（修复 `25P/29.97P` 下防抖相位同步、TG、MOVDC 与 AE/传感器调用方）；同步放行 Section 4/5 ProRes 查表与 `s_ccd` 路由（原厂 Pair 52/53 及其他 518 个传感器模式零触碰），并在 `s_fov` 中增加 `movie_aspect == 1` 保护原厂 `35mm 4.8K 16:9` 对焦视角；引入 `u16` SPI46 紧凑加载器，将 `og-24p` 严格控制在 `0x016F5400..0x016F5C00` 零冲突。 | **25P/29.97P cold-boot freeze & IBIS sync fixes.** Routes `RECCONT` priority lookup for `aspect=1` at `25P/29.97P` to `0x21/0x24` instead of rejecting with `0x7F`; dynamically overrides `CCD 348`'s `fps_tier` (`24 / 25 / 30`) across all three firmware getters (fixing IBIS phase sync, TG, MOVDC, and AE/sensor callers); enables Section 4/5 ProRes lookups and `25P/29.97P` CCD-pair routing without touching stock Pair 52/53 or the other 518 CCDs; guards S1/AF-ON FOV with `movie_aspect == 1` to protect stock `35mm 4.8K 16:9`; and adds a compact `u16` SPI46 loader keeping `og-24p` within `0x016F5400..0x016F5C00`. |
+| **关联模块同步适配四帧率（`hdmi-4x3` & `raw-a`）**　`hdmi-4x3` 居中 4:3 监看同步放宽至全部四档 Open Gate 帧率（`23.98 / 24 / 25 / 29.97P`）。`raw-a` 新增双源失效闭合帧率守卫：放行 **Open Gate `23.98 / 24 / 25.00P`**（`25P` 约 `441 MB/s`，建议配 H.265 100–200M）与全部 **4K `23.98–29.97P`**；**Open Gate `29.97P`**（约 `529 MB/s` + `.MOV` 逼近 CFexpress 持续写速上限）与未知帧率保守跳过 RAW（`.MOV` 正常录制、`skip_reason=1`，杜绝静默丢帧）。 | **Coupled module updates (`hdmi-4x3` & `raw-a`).** `hdmi-4x3` now covers all four Open Gate framerates (`23.98 / 24 / 25 / 29.97P`) across Section 4/5 selectors and both standalone/co-packed runtimes. `raw-a` adds a dual-source fail-closed FPS guard: allows **Open Gate `23.98 / 24 / 25.00P`** (`25P` ~`441 MB/s`, H.265 100–200M recommended) and all **4K `23.98–29.97P`**, while conservatively skipping RAW in **Open Gate `29.97P`** (~`529 MB/s` + `.MOV` nears CFexpress limits) so `.MOV` records cleanly with zero silent drops (`skip_reason=1`). |
+| **修复跨芯片 / 跨平台编译 `raw-a` 报错（Issue #5）**　解决 Windows、Linux、Intel Mac 或非 Apple Silicon LLVM Clang 在本地勾选台（`--ui`）和命令行构建含 `raw-a` 组合时报错 `Build failed: Cave overflow at '.rodata.str1.1': 3746 B > 3744 B` 的问题：将路径模板改为栈上构造（**零 `.rodata` 段**）并精简代码生成，使合并 29.97P 守卫后的 `raw-a` 仍压至 **`3,560 B`**（保留 `184 B` 洞余量，六合一 LZSS `3,104 / 3,112 B`、**0 B RX 溢出**）。 | **Fix cross-chip / cross-platform `raw-a` build overflow (Issue #5).** Fixes `Build failed: Cave overflow at '.rodata.str1.1': 3746 B > 3744 B` reported in the Local Desktop UI (`--ui`) and CLI when building `raw-a` subsets on non-Apple-Silicon / Windows / Linux / upstream LLVM Clang toolchains. Moves the path template onto the stack (**zero `.rodata` sections**) and tightens codegen so `raw-a` (even with the new `29.97P` guard) compiles to **`3,560 B`** (**`184 B` cave headroom**, 6-in-1 LZSS `3,104 / 3,112 B`, **`0 B` RX spill**). |
+| **修复 Windows / 跨版本 Clang 汇编、重定位与本地勾选台预算显示**　在 `raw_a/compiler.py` 补全 `R_AARCH64_ADR_PREL_LO21`、`R_AARCH64_TSTBR14`、`R_AARCH64_CONDBR19` 重定位与条件/测试分支目标审计；将 `fast-waveform`、`hdmi-4x3`、`shutter-180` 构建器中的 `-o -` 标准输出管道和 `-cc1as` 改为临时文件调用 `--target=aarch64-none-elf -o <obj>`，兼容 Windows LLVM 及跨平台 Clang，并补充 Windows（`winget install LLVM.LLVM`）缺失提示；同步修正本地桌面勾选台（`--ui`）的 RAW-A / HDMI 字节预算与未勾 `og-24p` 时 `oversampled-4k` 独立体积显示（`356 B`）。 | **Cross-platform Clang assembly, relocations & customizer UI fixes.** Adds `R_AARCH64_ADR_PREL_LO21`, `R_AARCH64_TSTBR14`, and `R_AARCH64_CONDBR19` relocations plus conditional/test-branch target audits in `raw_a/compiler.py`. Replaces `-o -` stdout piping and `-cc1as` calls with temp-file assembly (`--target=aarch64-none-elf -o <obj>`) across `fast-waveform`, `hdmi-4x3`, and `shutter-180` for Windows/Linux/macOS compatibility, with Windows (`winget install LLVM.LLVM`) hints. Updates Local Desktop UI (`--ui`) byte budgets and fixes standalone `oversampled-4k` size display (`356 B`) when `og-24p` is unchecked. |
+
+#### 升级与重建启动卡 / Upgrade & Rebuild Your Boot Card
+
+从解压后的项目根目录按机身版本（`2.50` 或 `2.51`）重新生成，并将同一次构建的 `ffboot.bin` 和 `marble_init.bin` 成对替换至 Slot 2 FAT32 根目录（始终纯内存运行，绝不写入 NOR / NVRAM）。
+
+From the extracted project root, rebuild for your exact body firmware (`2.50` or `2.51`) and replace `ffboot.bin` and `marble_init.bin` together in the Slot 2 FAT32 root (strictly RAM-only; zero NOR / NVRAM writes).
+
+```bash
+# 如尚未构建打包器 / Build packager once if needed
+python3 scripts/build_packager.py
+
+# 方式 A：本地桌面端勾选界面 / Option A: Local Desktop Customizer UI
+python3 build.py --ui --port 8765 --firmware-dir firmware --out-dir build --packager build/packager/gfx100ii-sd-card
+
+# 方式 B：六合一全能套装 / Option B: 6-in-1 Full Suite (change 2.50 -> 2.51 for v2.51)
+python3 build.py --fw-version 2.50 --firmware-dir firmware --out-dir build --sd-card --packager build/packager/gfx100ii-sd-card --zip
+
+# 方式 C：日常纯 ProRes / H.265 五合一（不含 RAW-A）/ Option C: Daily 5-in-1 without RAW-A
+python3 build.py --features og-24p,oversampled-4k,shutter-180,fast-waveform,hdmi-4x3 --fw-version 2.50 --firmware-dir firmware --out-dir build --sd-card --packager build/packager/gfx100ii-sd-card --zip
+```
+
+#### 验证与致谢 / Verification and credits
+
+| 简体中文 | English |
+| --- | --- |
+| **实机验证（GFX100 II `v2.50`）**　四帧率 Open Gate（`23.98 / 24.00 / 25.00 / 29.97P`）均已实机通过，包含 `0 ppm` 音画锁相、ProRes 422 LT、H.265 4:2:2 10-bit + 防抖（IBIS/DIS）+ F-Log2、暗部横纹消除、黑电平与原厂 Q 菜单。实拍 `25.00P`（`275/275` 独立帧）与 `29.97P`（`330/330` 独立帧）逐帧解码 0 重复/0 损坏、音画差 `+0.000 ms`、高频行残差 `0.39 LSB`。 | **On-camera verification (GFX100 II `v2.50`).** All four Open Gate framerates (`23.98 / 24.00 / 25.00 / 29.97P`) passed on-camera testing: `0 ppm` A/V sync, ProRes 422 LT, H.265 4:2:2 10-bit + IBIS/DIS + F-Log2, shadow horizontal banding eliminated, black level, and stock Q-menu. Full frame-by-frame decode of `25.00P` (`275/275` unique frames) and `29.97P` (`330/330` unique frames) confirmed zero duplicates/corruption, `+0.000 ms` A/V delta, and `0.39 LSB` high-frequency row residual. |
+| **离线全矩阵与跨工具链验真（`v2.50` & `v2.51`）**　**25/25** 项 Python 与双版本 Unicorn 仿真测试全部通过（涵盖四帧率时序/ProRes/H.265/RECCONT/动态 `fps_tier`/HDMI 4:3/180° 快门/RAW-A `25P` 放行与 `29.97P` 守卫、全部 **63 × 2 = 126** 种组合零冲突、`-mno-outline` 与 `-mcpu=cortex-a53` 跨工具链洞余量回归、`ADR/CONDBR19/TSTBR14` 重定位审计）；`fraw-tool` Rust **22/22** 项与 GUI **4/4** 项测试通过；`scripts/release_audit.py` **0 问题**；从纯源码包离线构建 `v2.50` 与 `v2.51` 六合一启动卡均通过 `0` 未授权字节与 CRC32 校验。 | **Offline matrix & cross-toolchain checks (`v2.50` & `v2.51`).** All **25/25** Python & dual-version Unicorn tests passed (4-fps timing, ProRes/H.265, RECCONT, dynamic `fps_tier`, HDMI 4:3, 180° shutter, RAW-A `25P` allow / `29.97P` guard, all **63 × 2 = 126** subsets with zero conflicts, `-mno-outline` & `-mcpu=cortex-a53` cave headroom regression, and `ADR/CONDBR19/TSTBR14` relocation audits); `fraw-tool` passed **22/22** Rust + **4/4** GUI tests; `scripts/release_audit.py` reported **0 findings**; unpacked source builds passed `0`-unapproved-byte `ffboot.bin` and `marble_init.bin` CRC32 audits on both `v2.50` and `v2.51`. |
+| **待补测边界**　`v2.51` 四帧率 Open Gate 实机抽检、Open Gate `25P` RAW-A 与 `29.97P` 守卫实机复核、外接 HDMI 4:3 `25P/29.97P` 实机复核，以及原生 Windows / Linux 主机 Clang 实测（本机已通过跨工具链编译选项仿真验真）仍欢迎社区实测反馈。 | **Pending checks.** On-camera `v2.51` spot check for 4-framerate Open Gate, on-camera Open Gate `25P` RAW-A / `29.97P` guard and external `25P/29.97P` HDMI 4:3 checks, and native Windows / Linux Clang build confirmation (cross-toolchain flags were verified on macOS) remain open for community feedback. |
+| 感谢 [xpleasediex](https://github.com/Riho-He/open-gfx100ii/issues/5#issuecomment-7965545850) 在 Issue #5 详细反馈本地勾选台构建 `raw-a` 时的 `.rodata.str1.1` 溢出报错。 | Thanks to [xpleasediex](https://github.com/Riho-He/open-gfx100ii/issues/5#issuecomment-7965545850) for reporting the `.rodata.str1.1` RAW-A cave overflow in the Local Desktop UI on Issue #5. |
+
+---
+
 ## v0.3.3 — RAW 降噪与四语言转码界面 / RAW Noise Reduction & Multilingual Converter
 
 | 简体中文 | English |

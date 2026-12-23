@@ -46,7 +46,7 @@ select_window:
     b.ne original
     ldr w2, [x0, #0x690]
     sub w2, w2, #1
-    cmp w2, #1                  // only 23.98 / 24
+    cmp w2, #3                  // 23.98 / 24 / 25 / 29.97
     b.hi original
     ldr w2, [x0, #0x6e4]
     cbnz w2, original           // eModeHdmiRawOut must be OFF

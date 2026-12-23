@@ -21,6 +21,7 @@ import io
 import shutil
 import struct
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Tuple
@@ -114,27 +115,34 @@ def assemble_wave_s(
     if clang_bin is None:
         raise RuntimeError(
             "`clang` is required on PATH to assemble `src/fast_waveform/wave.S` "
-            "(macOS: `xcode-select --install`, Linux: `apt install clang`)."
+            "(macOS: `xcode-select --install`, Linux: `sudo apt install clang`, "
+            "Windows: `winget install LLVM.LLVM`)."
         )
 
     defsyms = [f"-Wa,--defsym,WAVE_MS={wave_ms}"]
     if tail_install:
         defsyms.append("-Wa,--defsym,TAIL_INSTALL=1")
 
-    obj_bytes = subprocess.check_output(
-        [
-            clang_bin,
-            "-target",
-            "aarch64-none-elf",
-            *defsyms,
-            "-x",
-            "assembler",
-            "-c",
-            str(WAVE_ASM),
-            "-o",
-            "-",
-        ]
-    )
+    with tempfile.TemporaryDirectory(prefix="ogfx_wave_") as td:
+        obj_path = Path(td) / "wave.o"
+        proc = subprocess.run(
+            [
+                clang_bin,
+                "--target=aarch64-none-elf",
+                *defsyms,
+                "-x",
+                "assembler",
+                "-c",
+                str(WAVE_ASM),
+                "-o",
+                str(obj_path),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"clang assemble failed for wave.S:\n{proc.stderr}")
+        obj_bytes = obj_path.read_bytes()
     elf = ELFFile(io.BytesIO(obj_bytes))
     symtab = elf.get_section_by_name(".symtab")
     syms = {s.name: int(s["st_value"]) for s in symtab.iter_symbols() if s["st_shndx"] != "SHN_UNDEF"}

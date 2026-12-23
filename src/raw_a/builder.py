@@ -5,7 +5,8 @@ GFX100 II `.DAT` streams:
   - Power-cycle-safe anti-overwrite numbering (`A:\\G50000.FRW..G59999.FRW` + `O50000.BIN..O59999.BIN`).
   - Uncapped duration & clip count with graceful card-full / I/O-error recovery.
   - Per-frame live camera metadata extension (`RM6E` + `RA5F` 128 B tail: WB, ISO, shutter, aperture, FPS, sync tick).
-  - Supports Open Gate 3840x2880 (23.98P / 24.00P) and 4K 16:9 (23.98 / 24 / 25 / 29.97P), auto-skipping 8K/5.8K.
+  - Supports Open Gate 3840x2880 (23.98P / 24.00P / 25.00P; 29.97P conservatively guarded to avoid silent drops)
+    and 4K 16:9 (23.98 / 24 / 25 / 29.97P), auto-skipping 8K/5.8K.
   - Guarded in-place LZSS boot leaf (`0x016F5D38`) that coexists cleanly with all R3 modules AND optional HDMI 4:3.
 """
 
@@ -46,10 +47,12 @@ RA10_SD_FAIL_LIMIT = 4
 RA10_DMAC_CHUNK = 4 * 1024 * 1024
 RA10_LOG_FRAMES = 160
 RA10_MAX_FRAME_BYTES = 20 * 1024 * 1024
+RA10_OG_GUARD_BYTES = 15 * 1024 * 1024  # separates Open Gate (~17.64 MB) from 4K (~13.39 MB)
 RA10_MAX_BATCH_FRAMES = 4
 RA10_DRAIN_TIMEOUT_MS = 8000
 
 VA_TICK10 = 0x00060720
+VA_UI_MOVIE_FPS = 0x0297C690
 VA_RECMR_POOL_TBL = 0x037E0160
 VA_RECMR_RING_PTRS = 0x045EC790
 VA_RECMR_PROFILE = 0x04739570
@@ -316,6 +319,24 @@ static inline RawA5AMeta *ra10_state(void) {{
 }}
 
 __attribute__((noinline, minsize))
+static RawA5AMeta *ra10_ready_state(void) {{
+    RawA5AMeta *st = ra10_state();
+    if (st->magic != {RA5A_MAGIC}U || st->stopped != 0U || st->clip_index >= {max_clips}U) {{
+        return (RawA5AMeta *)0;
+    }}
+    return st;
+}}
+
+__attribute__((minsize))
+static const volatile uint8_t *ra10_movie_ctx(void) {{
+    uint64_t mctx = *(const volatile uint64_t *)(uintptr_t){VA_MOVIE_CTX_PTR}ULL;
+    if (((mctx >> 26) - 1U) < 31U && (mctx & 7ULL) == 0ULL) {{
+        return (const volatile uint8_t *)(uintptr_t)mctx;
+    }}
+    return (const volatile uint8_t *)0;
+}}
+
+__attribute__((noinline, minsize))
 static void ra10_zero(void *dst, uint32_t n) {{
     volatile uint32_t *p = (volatile uint32_t *)dst;
     uint32_t w = n >> 2;
@@ -342,13 +363,13 @@ static uint32_t crc32_buf(const uint8_t *data, uint32_t n) {{
 
 __attribute__((noinline, minsize))
 static void ra10_fmt_dec4(char *dst, uint32_t idx) {{
-    uint32_t v = idx % 10000U;
+    uint32_t i = 4U;
     #pragma clang loop unroll(disable)
-    for (int32_t i = 3; i >= 0; --i) {{
-        uint32_t q = v / 10U;
-        dst[i] = (char)('0' + (v - q * 10U));
-        v = q;
-    }}
+    do {{
+        uint32_t q = idx / 10U;
+        dst[--i] = (char)('0' + (idx - q * 10U));
+        idx = q;
+    }} while (i != 0U);
 }}
 
 __attribute__((noinline, minsize))
@@ -368,11 +389,6 @@ static void ra10_record_io_err(RawA5AMeta *st, int32_t err) {{
     }}
     st->reserved[13] = 1U;
     __atomic_store_n(&st->io_fatal, 1U, __ATOMIC_RELEASE);
-}}
-
-__attribute__((noinline, minsize))
-static int ra10_ready(const RawA5AMeta *st) {{
-    return (st->magic == {RA5A_MAGIC}U && st->stopped == 0U && st->clip_index < {max_clips}U);
 }}
 
 __attribute__((noinline, minsize))
@@ -469,22 +485,20 @@ __attribute__((minsize))
 uint64_t ra10_hook_align_raw_slot(uint32_t ccd, void *slot_req) {{
     uint32_t packing = slot_req ? *(const volatile uint32_t *)((const uint8_t *)slot_req + 0x20U) : 0U;
     uint64_t rc = fw_align_raw_slot(ccd, slot_req);
-    RawA5AMeta *st = ra10_state();
-    if (!ra10_ready(st) || __atomic_load_n(&st->stream_state, __ATOMIC_ACQUIRE) == 1U || !slot_req) {{
+    RawA5AMeta *st = ra10_ready_state();
+    if (!st || __atomic_load_n(&st->stream_state, __ATOMIC_ACQUIRE) == 1U || !slot_req) {{
         return rc;
     }}
-    if (st->align_ccd != ccd) {{
-        st->reserved[0] = 0U;
-        st->align_ccd = ccd;
-    }}
+    uint32_t slot = (st->align_ccd != ccd) ? 0U : st->reserved[0];
+    st->align_ccd = ccd;
     const volatile uint8_t *sr = (const volatile uint8_t *)slot_req;
-    uint32_t slot = st->reserved[0];
     st->align_addrs[slot] = *(const volatile uint64_t *)(sr + 0x00U);
     if (slot == 0U) {{
         st->align_packing = packing;
         ra10_copy_geom(st, sr);
     }}
-    st->reserved[0] = (slot + 1U) % 10U;
+    slot += 1U;
+    st->reserved[0] = (slot >= 10U) ? 0U : slot;
     return rc;
 }}
 
@@ -492,8 +506,8 @@ __attribute__((minsize))
 uint32_t ra10_hook_raw_dma_submit(uint32_t a0, uint32_t a1, const void *a2, const void *a3,
                                   uint32_t a4, uint32_t a5, uint32_t a6) {{
     uint32_t rc = fw_raw_dma_submit(a0, a1, a2, a3, a4, a5, a6);
-    RawA5AMeta *st = ra10_state();
-    if (ra10_ready(st) && rc == 0U && __atomic_load_n(&st->stream_state, __ATOMIC_ACQUIRE) == 0U) {{
+    RawA5AMeta *st = ra10_ready_state();
+    if (st && rc == 0U && __atomic_load_n(&st->stream_state, __ATOMIC_ACQUIRE) == 0U) {{
         st->session_seq++;
         st->isr_frames_seen = 0U;
         st->frames_dropped_isr = 0U;
@@ -520,8 +534,8 @@ uint32_t ra10_hook_raw_dma_submit(uint32_t a0, uint32_t a1, const void *a2, cons
 __attribute__((minsize))
 uint64_t ra10_hook_raw_frame_cb(uint32_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint32_t a4) {{
     uint64_t rc = fw_raw_frame_post(a0, a1, a2, a3, a4);
-    RawA5AMeta *st = ra10_state();
-    if (!ra10_ready(st) || __atomic_load_n(&st->isr_active, __ATOMIC_ACQUIRE) == 0U) {{
+    RawA5AMeta *st = ra10_ready_state();
+    if (!st || __atomic_load_n(&st->isr_active, __ATOMIC_ACQUIRE) == 0U) {{
         return rc;
     }}
     if (a0 != 0U) {{
@@ -529,7 +543,7 @@ uint64_t ra10_hook_raw_frame_cb(uint32_t a0, uint64_t a1, uint64_t a2, uint64_t 
         return rc;
     }}
     uint64_t addr = 0ULL;
-    if ((a1 - 0x100000000ULL) < 0x300000000ULL) {{
+    if (((a1 >> 32) - 1ULL) < 3ULL) {{
         #pragma clang loop unroll(disable)
         for (uint32_t i = 0; i < 10U; ++i) {{
             if (st->align_addrs[i] == a1) {{
@@ -541,7 +555,8 @@ uint64_t ra10_hook_raw_frame_cb(uint32_t a0, uint64_t a1, uint64_t a2, uint64_t 
     if (addr == 0ULL) {{
         uint32_t si = st->reserved[1];
         addr = st->align_addrs[si];
-        st->reserved[1] = (si + 1U) % 10U;
+        si += 1U;
+        st->reserved[1] = (si >= 10U) ? 0U : si;
         if (addr == 0ULL) {{
             return rc;
         }}
@@ -561,39 +576,40 @@ uint64_t ra10_hook_raw_frame_cb(uint32_t a0, uint64_t a1, uint64_t a2, uint64_t 
     return rc;
 }}
 
-__attribute__((noinline, minsize))
+__attribute__((minsize))
 static void ra10_lazy_open(RawA5AMeta *st) {{
     ra10_zero(&st->orig_aav_max_slots, 88U);
     ra10_zero(&st->start_tick_ms, 128U);
+    st->skip_reason = 0U;
     st->start_tick_ms = fw_tick_ms();
     st->prev_tick10 = st->reserved[3];
     st->first_frame_tick_ms = st->reserved[4];
     uint32_t prof = *(const volatile uint32_t *)(uintptr_t){VA_RECMR_PROFILE}ULL;
-    st->ccd_id = *(const volatile uint32_t *)(uintptr_t){VA_CCD_ID}ULL;
+    uint32_t ccd = *(const volatile uint32_t *)(uintptr_t){VA_CCD_ID}ULL;
+    st->ccd_id = ccd;
     st->recmr_profile = prof;
 
     uint32_t fbytes = st->frame_bytes;
-    if (st->align_packing == 1U && st->ccd_id != st->align_ccd && st->ccd_id != 0U &&
-        (fbytes == 0U || fbytes > {RA10_MAX_FRAME_BYTES}U)) {{
+    if (st->align_packing == 1U && ccd != st->align_ccd && ccd != 0U &&
+        (uint32_t)(fbytes - 1U) >= {RA10_MAX_FRAME_BYTES}U) {{
         uint8_t qreq[64];
         ra10_zero(qreq, 64U);
         *(uint64_t *)(qreq + 0x00U) = st->align_addrs[0];
         *(uint32_t *)(qreq + 0x20U) = 1U;
-        fw_align_raw_slot(st->ccd_id, qreq);
+        fw_align_raw_slot(ccd, qreq);
         uint32_t qfb = *(const volatile uint32_t *)(qreq + 0x14U);
-        if (qfb > 0U && qfb <= {RA10_MAX_FRAME_BYTES}U) {{
+        if ((uint32_t)(qfb - 1U) < {RA10_MAX_FRAME_BYTES}U) {{
             ra10_copy_geom(st, qreq);
-            st->align_ccd = st->ccd_id;
+            st->align_ccd = ccd;
             fbytes = qfb;
         }}
     }}
-    if (st->stride_bytes != 0U && st->align_addrs[0] != 0ULL) {{
-        uint64_t hw_a = 0ULL;
-        if (st->reserved[10] == st->stride_bytes) {{
-            hw_a = ((uint64_t)st->reserved[9] << 32) | (uint64_t)st->reserved[8];
-        }} else if (st->reserved[7] == st->stride_bytes) {{
-            hw_a = ((uint64_t)st->reserved[6] << 32) | (uint64_t)st->reserved[5];
-        }}
+    uint32_t sb = st->stride_bytes;
+    if (sb != 0U && st->align_addrs[0] != 0ULL) {{
+        const uint32_t *r = st->reserved;
+        uint64_t hw_a = (r[10] == sb) ? (((uint64_t)r[9] << 32) | (uint64_t)r[8])
+                      : (r[7]  == sb) ? (((uint64_t)r[6] << 32) | (uint64_t)r[5])
+                                      : 0ULL;
         if (hw_a != 0ULL && hw_a != st->align_addrs[0]) {{
             int64_t delta = (int64_t)hw_a - (int64_t)st->align_addrs[0];
             if ((uint64_t)(delta + 0x100000LL) < 0x200000ULL) {{
@@ -605,8 +621,13 @@ static void ra10_lazy_open(RawA5AMeta *st) {{
             }}
         }}
     }}
+    const volatile uint8_t *mc = ra10_movie_ctx();
+    uint32_t fps = *(const volatile uint32_t *)(uintptr_t){VA_UI_MOVIE_FPS}ULL
+                 | (mc ? *(const volatile uint32_t *)(mc + 0x3FA0U) : 0U);
+    uint32_t max_fb = ((fps - 1U) > 2U)
+        ? {RA10_OG_GUARD_BYTES}U : {RA10_MAX_FRAME_BYTES}U;
     uint32_t fail_code = 1U;
-    if (st->align_packing != 1U || fbytes == 0U || fbytes > {RA10_MAX_FRAME_BYTES}U || prof >= 32U) {{
+    if (st->align_packing != 1U || (uint32_t)(fbytes - 1U) >= max_fb || prof >= 32U) {{
         goto skip_out;
     }}
     fail_code = 2U;
@@ -616,14 +637,14 @@ static void ra10_lazy_open(RawA5AMeta *st) {{
     if (cnt < 5U || (ptr - 0x02D13000ULL) >= 0x0158C000ULL) {{
         goto skip_out;
     }}
-    uint32_t keep = (cnt >= 7U) ? 3U : 2U;
-    uint32_t own  = (cnt >= 7U) ? 4U : 3U;
+    uint32_t keep = 2U + (uint32_t)(cnt >= 7U);
+    uint32_t own  = keep + 1U;
     uint32_t slot_cap = *(const volatile uint32_t *)(uintptr_t)(ptr + 24ULL);
     uint32_t clen = ((fbytes + 63U) & ~63U) + 64U;
     uint32_t rec_bytes = clen + {RA10_TAIL_BYTES}U;
     uint32_t fpa = slot_cap / rec_bytes;
     uint64_t aav_hdr = ((const volatile uint64_t *)(uintptr_t){VA_RECMR_RING_PTRS}ULL)[0x0FU];
-    if (fpa < 4U || (aav_hdr - 0x40000000ULL) >= 0x40000000ULL) {{
+    if (fpa < 4U || (aav_hdr >> 30) != 1ULL) {{
         goto skip_out;
     }}
     volatile uint32_t *ring = (volatile uint32_t *)(uintptr_t)aav_hdr;
@@ -650,24 +671,26 @@ static void ra10_lazy_open(RawA5AMeta *st) {{
     st->copy_len = clen;
     st->frame_rec_bytes = rec_bytes;
 
-    char path[16];
-    static const char kTpl[14] = "A:\\\\G50000.FRW";
-    #pragma clang loop unroll(disable)
-    for (uint32_t i = 0; i < 14U; ++i) path[i] = kTpl[i];
-    while (st->clip_index < {max_clips}U) {{
+    /* Construct "A:\\G5____.FRW\\0" on stack (zero .rodata section; digits filled by ra10_fmt_dec4) */
+    union {{ uint64_t u[2]; char s[16]; }} path;
+    path.u[0] = 0x00000035475C3A41ULL;
+    path.u[1] = 0x0000005752462E00ULL;
+    uint32_t ci = st->clip_index;
+    while (ci < {max_clips}U) {{
         uint32_t pfd = 0U;
-        ra10_fmt_dec4(path + 5, st->clip_index);
-        if (fw_fs_open_nondcf(path, 0U, (void *)0, &pfd) != 0) break;
+        ra10_fmt_dec4(path.s + 5, ci);
+        if (fw_fs_open_nondcf(path.s, 0U, (void *)0, &pfd) != 0) break;
         if (pfd != 0U) fw_fs_close_nondcf(pfd, (void *)0);
-        st->clip_index++;
+        ci++;
     }}
-    if (st->clip_index >= {max_clips}U) {{
+    st->clip_index = ci;
+    if (ci >= {max_clips}U) {{
         fail_code = 4U;
         goto skip_out;
     }}
 
     uint32_t fd = 0U;
-    int32_t orc = fw_fs_open_nondcf(path, 1U, (void *)0, &fd);
+    int32_t orc = fw_fs_open_nondcf(path.s, 1U, (void *)0, &fd);
     st->open_rc = orc;
     st->raw_fd = fd;
     if (orc != 0 || fd == 0U) {{
@@ -683,7 +706,7 @@ skip_out:
     ra10_restore_aav(st);
 }}
 
-__attribute__((noinline, minsize))
+__attribute__((minsize))
 static void ra10_fill_meta_ext(const RawA5AMeta *st, Ra10MetaExt64 *ex) {{
     ex->ext_magic = {RM6E_MAGIC}U;
     ex->ext_version = 1U;
@@ -691,11 +714,11 @@ static void ra10_fill_meta_ext(const RawA5AMeta *st, Ra10MetaExt64 *ex) {{
     ex->rec_start_tick10 = st->prev_tick10;
     ex->stop_reason = st->reserved[13];
 
-    uint64_t mctx = *(const volatile uint64_t *)(uintptr_t){VA_MOVIE_CTX_PTR}ULL;
-    if (((mctx >> 26) - 1U) < 31U && (mctx & 7ULL) == 0ULL) {{
-        const volatile uint8_t *mc = (const volatile uint8_t *)(uintptr_t)mctx;
+    const volatile uint8_t *mc = ra10_movie_ctx();
+    if (mc != (const volatile uint8_t *)0) {{
         const volatile uint8_t *mc4 = mc + 0x4000U;
         const volatile uint16_t *wb = (const volatile uint16_t *)(mc + 0x6390U);
+        __asm__("" : "+r"(mc4), "+r"(wb));
         ex->wb_g = wb[0];
         ex->wb_r = wb[1];
         ex->wb_b = wb[2];
@@ -710,7 +733,7 @@ static void ra10_fill_meta_ext(const RawA5AMeta *st, Ra10MetaExt64 *ex) {{
     ex->ext_crc32 = crc32_buf((const uint8_t *)ex, 60U);
 }}
 
-__attribute__((noinline, minsize))
+__attribute__((minsize))
 static void ra10_dmac_enqueue_frame(RawA5AMeta *st, const IsrFrameEntry *fe) {{
     uint32_t rhead = st->ring_head;
     uint32_t depth = rhead - __atomic_load_n(&st->ring_tail, __ATOMIC_ACQUIRE);
@@ -734,8 +757,7 @@ static void ra10_dmac_enqueue_frame(RawA5AMeta *st, const IsrFrameEntry *fe) {{
         uint32_t rem = clen - off;
         uint32_t chunk = (rem > {RA10_DMAC_CHUNK}U) ? {RA10_DMAC_CHUNK}U : rem;
         if (fw_dmac_copy_sync(rec_va + (uint64_t)off, src_aligned + (uint64_t)off, chunk) != 1U) {{
-            st->dmac_errors++;
-            return;
+            goto dmac_err;
         }}
         off += chunk;
     }}
@@ -764,6 +786,7 @@ static void ra10_dmac_enqueue_frame(RawA5AMeta *st, const IsrFrameEntry *fe) {{
     uint64_t tail_va = (uint64_t)(uintptr_t)tail;
     fw_cache_civac(tail_va, {RA10_TAIL_BYTES}U);
     if (fw_dmac_copy_sync(rec_va + (uint64_t)clen, tail_va, {RA10_TAIL_BYTES}U) != 1U) {{
+dmac_err:
         st->dmac_errors++;
         return;
     }}
@@ -773,14 +796,8 @@ static void ra10_dmac_enqueue_frame(RawA5AMeta *st, const IsrFrameEntry *fe) {{
     __atomic_store_n(&st->ring_head, rhead + 1U, __ATOMIC_RELEASE);
 }}
 
-__attribute__((minsize))
-void ra10_hook_recmvf_dmac_copy(void *recmv_ctx) {{
-    fw_recmvf_dmac_copy(recmv_ctx);
-
-    RawA5AMeta *st = ra10_state();
-    if (!ra10_ready(st) || __atomic_load_n(&st->io_fatal, __ATOMIC_ACQUIRE) != 0U) {{
-        return;
-    }}
+__attribute__((noinline, minsize))
+static void ra10_pump(RawA5AMeta *st) {{
     st->pump_calls++;
     if (st->stream_state == 0U) {{
         ra10_lazy_open(st);
@@ -801,11 +818,22 @@ void ra10_hook_recmvf_dmac_copy(void *recmv_ctx) {{
 }}
 
 __attribute__((minsize))
+void ra10_hook_recmvf_dmac_copy(void *recmv_ctx) {{
+    fw_recmvf_dmac_copy(recmv_ctx);
+
+    RawA5AMeta *st = ra10_ready_state();
+    if (!st || __atomic_load_n(&st->io_fatal, __ATOMIC_ACQUIRE) != 0U) {{
+        return;
+    }}
+    ra10_pump(st);
+}}
+
+__attribute__((minsize))
 uint32_t ra10_hook_recmvf_close(const void *recmv_ctx) {{
     uint32_t rc = fw_recmvf_post_close(recmv_ctx);
 
-    RawA5AMeta *st = ra10_state();
-    if (!ra10_ready(st)) {{
+    RawA5AMeta *st = ra10_ready_state();
+    if (!st) {{
         return rc;
     }}
 
@@ -815,14 +843,15 @@ uint32_t ra10_hook_recmvf_close(const void *recmv_ctx) {{
 
     if (st->raw_fd != 0U) {{
         while (1) {{
+            ra10_kick(st, 0U);
             uint32_t fatal = __atomic_load_n(&st->io_fatal, __ATOMIC_ACQUIRE);
-            if (!fatal) ra10_kick(st, 0U);
             if (!__atomic_load_n(&st->fs_inflight, __ATOMIC_ACQUIRE) &&
                 (fatal || __atomic_load_n(&st->ring_tail, __ATOMIC_ACQUIRE) >= st->ring_head)) break;
-            if ((fw_tick_ms() - t_close) >= {RA10_DRAIN_TIMEOUT_MS}U) {{ st->drain_timed_out = 1U; break; }}
+            if ((fw_tick_ms() - t_close) >= {RA10_DRAIN_TIMEOUT_MS}U) {{ st->drain_timed_out = 1U; goto drain_done; }}
             fw_dly_tsk(2U);
         }}
-        if (!st->drain_timed_out) st->close_rc = fw_fs_close_nondcf(st->raw_fd, (void *)0);
+        st->close_rc = fw_fs_close_nondcf(st->raw_fd, (void *)0);
+drain_done:
         st->raw_fd = 0U;
     }}
 
@@ -1063,6 +1092,12 @@ def build_raw_a_leaf(
         payload = ra_blob
 
     raw_len = len(payload)
+    tail_zero_bytes = 32 if with_hdmi else 8
+    if raw_len + tail_zero_bytes > cave_cap:
+        raise RuntimeError(
+            f"RAW-A payload + {tail_zero_bytes} B tail-zero ({raw_len + tail_zero_bytes} B) "
+            f"exceeds cave capacity ({cave_cap} B)"
+        )
     comp = lzss_2bit_compress(payload)
     pad_len = (4 - (len(comp) % 4)) % 4
     comp_padded = comp + bytes(pad_len)

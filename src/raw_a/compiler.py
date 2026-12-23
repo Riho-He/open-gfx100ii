@@ -11,6 +11,7 @@ a target virtual address cave using `pyelftools`, and enforces:
 from __future__ import annotations
 
 import hashlib
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -22,9 +23,12 @@ from elftools.elf.elffile import ELFFile
 
 from ..aarch64 import decode_b_target, decode_bl_target, validate_cave_instructions
 
+R_AARCH64_ADR_PREL_LO21 = 274
 R_AARCH64_ADR_PREL_PG_HI21 = 275
 R_AARCH64_ADD_ABS_LO12_NC = 277
 R_AARCH64_LDST8_ABS_LO12_NC = 278
+R_AARCH64_TSTBR14 = 279
+R_AARCH64_CONDBR19 = 280
 R_AARCH64_JUMP26 = 282
 R_AARCH64_CALL26 = 283
 R_AARCH64_LDST16_ABS_LO12_NC = 284
@@ -44,13 +48,21 @@ def compile_and_link_c(
     cave_cap: int,
 ) -> Dict[str, Any]:
     """Compile freestanding pure-integer AArch64 C, link at `cave_va`, and run strict audits."""
+    clang_bin = shutil.which("clang")
+    if clang_bin is None:
+        raise RuntimeError(
+            "`clang` is required on PATH to compile the AArch64 RAW-A recorder "
+            "(macOS: `xcode-select --install`, Linux: `sudo apt install clang`, "
+            "Windows: `winget install LLVM.LLVM`)."
+        )
+
     with tempfile.TemporaryDirectory(prefix="ogfx_a64_") as td:
         src_path = Path(td) / "payload.c"
         obj_path = Path(td) / "payload.o"
         src_path.write_text(c_source, encoding="utf-8")
 
         cmd = [
-            "clang",
+            clang_bin,
             "--target=aarch64-none-elf",
             "-Oz",
             "-mgeneral-regs-only",
@@ -158,6 +170,25 @@ def compile_and_link_c(
                         if delta % 4 != 0 or not (-(1 << 27) <= delta < (1 << 27)):
                             raise RuntimeError(f"Branch out of range: {P:#x} -> {S:#x}")
                         word = (word & 0xFC000000) | ((delta >> 2) & 0x03FFFFFF)
+                    elif rtype == R_AARCH64_CONDBR19:
+                        delta = S - P
+                        if delta % 4 != 0 or not (-(1 << 20) <= delta < (1 << 20)):
+                            raise RuntimeError(f"Cond branch out of range: {P:#x} -> {S:#x}")
+                        word = (word & 0xFF00001F) | (((delta >> 2) & 0x7FFFF) << 5)
+                    elif rtype == R_AARCH64_TSTBR14:
+                        delta = S - P
+                        if delta % 4 != 0 or not (-(1 << 15) <= delta < (1 << 15)):
+                            raise RuntimeError(f"Test branch out of range: {P:#x} -> {S:#x}")
+                        word = (word & 0xFFF8001F) | (((delta >> 2) & 0x3FFF) << 5)
+                    elif rtype == R_AARCH64_ADR_PREL_LO21:
+                        delta = S - P
+                        if not (-(1 << 20) <= delta < (1 << 20)):
+                            raise RuntimeError(f"ADR out of range: {P:#x} -> {S:#x}")
+                        word = (
+                            (word & 0x9F00001F)
+                            | ((delta & 3) << 29)
+                            | (((delta >> 2) & 0x7FFFF) << 5)
+                        )
                     elif rtype == R_AARCH64_ADR_PREL_PG_HI21:
                         page_delta = (S & ~0xFFF) - (P & ~0xFFF)
                         imm = page_delta >> 12
@@ -219,6 +250,20 @@ def compile_and_link_c(
                 tgt = decode_b_target(ins.address, w)
                 if not (cave_va <= tgt < cave_end or tgt in allowed_extern_addrs):
                     raise RuntimeError(f"Unaudited B target {tgt:#x} from {ins.address:#x}")
+            elif ((w & 0xFF000010) == 0x54000000) or ((w & 0x7E000000) == 0x34000000):
+                imm19 = (w >> 5) & 0x7FFFF
+                if imm19 & 0x40000:
+                    imm19 -= 0x80000
+                tgt = ins.address + (imm19 << 2)
+                if not (cave_va <= tgt < cave_end or tgt in allowed_extern_addrs):
+                    raise RuntimeError(f"Unaudited cond-branch target {tgt:#x} from {ins.address:#x}")
+            elif (w & 0x7E000000) == 0x36000000:
+                imm14 = (w >> 5) & 0x3FFF
+                if imm14 & 0x2000:
+                    imm14 -= 0x4000
+                tgt = ins.address + (imm14 << 2)
+                if not (cave_va <= tgt < cave_end or tgt in allowed_extern_addrs):
+                    raise RuntimeError(f"Unaudited test-branch target {tgt:#x} from {ins.address:#x}")
 
     return {
         "bytes": raw,

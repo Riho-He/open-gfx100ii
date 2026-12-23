@@ -12,8 +12,10 @@ Two assembly modes:
 from __future__ import annotations
 
 import io
+import shutil
 import struct
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -24,6 +26,42 @@ from ..firmware_dat import FirmwareImage
 
 HERE = Path(__file__).resolve().parent
 MONITOR_S = HERE / "monitor.S"
+
+
+def _assemble_aarch64(src_path: Optional[Path] = None, src_text: Optional[str] = None) -> bytes:
+    """Assemble AArch64 gas source to an ELF object via temp file (Windows/Linux/macOS safe)."""
+    clang_bin = shutil.which("clang")
+    if clang_bin is None:
+        raise RuntimeError(
+            "`clang` is required on PATH to assemble `src/hdmi_monitor/monitor.S` "
+            "(macOS: `xcode-select --install`, Linux: `sudo apt install clang`, "
+            "Windows: `winget install LLVM.LLVM`)."
+        )
+    with tempfile.TemporaryDirectory(prefix="ogfx_hdmi_") as td:
+        td_path = Path(td)
+        asm_path = src_path
+        if asm_path is None:
+            assert src_text is not None
+            asm_path = td_path / "hdmi.S"
+            asm_path.write_text(src_text, encoding="utf-8")
+        obj_path = td_path / "hdmi.o"
+        proc = subprocess.run(
+            [
+                clang_bin,
+                "--target=aarch64-none-elf",
+                "-x",
+                "assembler",
+                "-c",
+                str(asm_path),
+                "-o",
+                str(obj_path),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"clang assemble failed:\n{proc.stderr}")
+        return obj_path.read_bytes()
 
 HDMI_SITE = 0x034CC930
 HDMI_STOCK_WORD = 0x2A1303F3  # `mov w19, w19`
@@ -45,9 +83,7 @@ def assemble_hdmi_leaf(
     If `next_target` is None, the `next:` instruction is emitted as `ret` (can later be rewritten
     by the modular composer to branch to the next leaf).
     """
-    obj = subprocess.check_output(
-        ["clang", "-cc1as", "-triple", "aarch64-none-elf", "-filetype", "obj", "-o", "-", str(MONITOR_S)]
-    )
+    obj = _assemble_aarch64(src_path=MONITOR_S)
     elf = ELFFile(io.BytesIO(obj))
     symbols = elf.get_section_by_name(".symtab")
     loc = {s.name: s["st_value"] for s in symbols.iter_symbols() if s["st_shndx"] != "SHN_UNDEF"}
@@ -123,7 +159,7 @@ select_window:
     b.ne original
     ldr w2, [x0, #0x690]
     sub w2, w2, #1
-    cmp w2, #1
+    cmp w2, #3
     b.hi original
     ldr w2, [x0, #0x6e4]
     cbnz w2, original
@@ -143,10 +179,7 @@ windows:
     .word 240, 0, 1440, 1080, 0, 0, 0, 0, 0
     .word 480, 0, 2880, 2160
 """
-    obj = subprocess.check_output(
-        ["clang", "-cc1as", "-triple", "aarch64-none-elf", "-filetype", "obj", "-o", "-", "-"],
-        input=src.encode("utf-8"),
-    )
+    obj = _assemble_aarch64(src_text=src)
     elf = ELFFile(io.BytesIO(obj))
     symbols = elf.get_section_by_name(".symtab")
     loc = {s.name: s["st_value"] for s in symbols.iter_symbols() if s["st_shndx"] != "SHN_UNDEF"}

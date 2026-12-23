@@ -85,6 +85,16 @@ def enc_sub_w_imm(rd: int, rn: int, imm12: int) -> int:
     return 0x51000000 | (imm12 << 10) | ((rn & 31) << 5) | (rd & 31)
 
 
+def enc_sub_w_imm_lsl12(rd: int, rn: int, imm12: int) -> int:
+    assert 0 <= rd <= 31 and 0 <= rn <= 31 and 0 <= imm12 <= 0xFFF
+    return 0x51400000 | (imm12 << 10) | ((rn & 31) << 5) | (rd & 31)
+
+
+def enc_ccmp_w_imm(rn: int, imm5: int, nzcv: int, cond: int) -> int:
+    assert 0 <= rn <= 30 and 0 <= imm5 <= 31 and 0 <= nzcv <= 15 and 0 <= cond <= 15
+    return 0x7A400800 | (imm5 << 16) | (cond << 12) | (rn << 5) | nzcv
+
+
 def enc_str_w_uimm(rt: int, rn: int, offset: int) -> int:
     assert 0 <= rt <= 31 and 0 <= rn <= 31 and offset % 4 == 0 and 0 <= offset < 0x4000
     return 0xB9000000 | ((offset >> 2) << 10) | (rn << 5) | rt

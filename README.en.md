@@ -2,9 +2,9 @@
 
 [简体中文](./README.md) | **English** | [Changelog](./CHANGELOG.md) | [AI Guided Setup Prompt (CN)](./DEPLOY_PROMPT.md) | [Specs & Benchmarks](./ACHIEVEMENTS.md)
 
-**Open-source Slot 2 RAM-only video, uncompressed internal Bayer RAW, and monitoring suite for the FUJIFILM GFX100 II (v0.3.3).**
+**Open-source Slot 2 RAM-only video, uncompressed internal Bayer RAW, and monitoring suite for the FUJIFILM GFX100 II (v0.3.4).**
 
-> **v0.3.3**　The converter adds optional RAW noise reduction (experimental, off by default) and a four-language interface. Recovery and export protect existing files. Build the Slot 2 packager with one command. Existing v0.3.2 boot cards still work. [Changelog](./CHANGELOG.md)
+> **v0.3.4**　**True 4:3 Open Gate expanded to 4 framerates (`23.98 / 24 / 25 / 29.97P`)**, camera-verified on GFX100 II v2.50 with `0 ppm` A/V sync, ProRes 422 LT, H.265 + IBIS/DIS + F-Log2, shadow banding eliminated, black level, and stock Q-menu; plus cross-platform / non-Apple-Silicon Clang fixes for the `.rodata.str1.1` `raw-a` cave overflow and Windows/Linux assembly (Issue #5). [Changelog](./CHANGELOG.md)
 
 - **Supported Firmware**: GFX100 II **`v2.50`** and **`v2.51`** (all modules build for both versions)
 - **100% Reversible**: Runs purely in volatile RAM from SD Slot 2 — **zero writes to NOR Flash or NVRAM**. Power off and remove the card (or boot normally) to return immediately to stock firmware.
@@ -22,11 +22,11 @@ None of the modules alter Fujifilm's UI text strings (keeping every camera langu
 
 > **100% Untouched Stock Modes**: **`8K (16:9)`**, **`DCI 8K (17:9)`**, **`4K HQ`**, **`4K (16:9)`**, **`DCI 4K (17:9)`**, **`FHD`**, Scopes OFF, and **all Still Photography modes** remain completely stock.
 
-### 1. True 4:3 Open Gate (`3840×2880` · 23.98P / 24P) `og-24p`
+### 1. True 4:3 Open Gate (`3840×2880` · 23.98 / 24 / 25 / 29.97P) `og-24p`
 
 - **What it does**: Unlocks the full medium-format 4:3 sensor area (`1.00×` uncropped, `1.63×` the area of 35mm full frame) for anamorphic lenses, cinema 4:3 framing, or simultaneous horizontal/vertical delivery.
-- **Specs**: True `3840×2880` (4:3) at `23.98P` and `24.00P`, Apple ProRes 422 HQ / 422 / LT, full Phase-Detect AF (PDAF), zero S1/AF-ON crop jump, native in-camera playback.
-- **How to enable**: `MOVIE` → `MOVIE SETTING` → `MOVIE MODE` → **`35mm (4.8K 3:2)`** → **`23.98P`** or **`24.00P`**.
+- **Specs**: True `3840×2880` (4:3) at **`23.98P / 24.00P / 25.00P / 29.97P`** with exact `0.000 ppm` A/V sync; supports **Apple ProRes 422 HQ / 422 / LT** and **H.265 4:2:2 10-bit** (with IBIS/DIS + F-Log2); full Phase-Detect AF (PDAF), zero S1/AF-ON crop jump, shadow horizontal banding eliminated, black level / DPC / ISP / GF lens corrections, stock Q-menu, and native in-camera playback.
+- **How to enable**: `MOVIE` → `MOVIE SETTING` → `MOVIE MODE` → **`35mm (4.8K 3:2)`** → **`23.98P / 24.00P / 25.00P / 29.97P`**.
 - **How to confirm**: The menu label stays `35mm (4.8K 3:2)`, LiveView switches immediately to full medium-format 4:3, and recorded clips are `3840×2880` with native on-camera playback.
 
 ### 2. 8K Oversampled 4K (`3840×2160` · 23.98–29.97P) `oversampled-4k`
@@ -54,14 +54,14 @@ None of the modules alter Fujifilm's UI text strings (keeping every camera langu
 
 - **What it does**: Prevents horizontal stretching when viewing Open Gate 4:3 on standard 16:9 external HDMI monitors / recorders (e.g., Atomos Ninja).
 - **Specs**: Keeps a standard 16:9 HDMI signal with full-height centered 4:3 image and symmetric pillarboxes — **`1440×1080` (+`240 px` bars) on FHD** and **`2880×2160` (+`480 px` bars) on UHD**. Leaves internal recording, LCD/EVF, and HDMI negotiation untouched.
-- **How to enable**: Active automatically in Open Gate `23.98P / 24.00P` whenever **HDMI RAW output is OFF**.
-- **Boundaries**: Applies only to Open Gate 23.98/24P standard HDMI monitoring; 16:9 modes stay full-width and HDMI RAW stays stock.
+- **How to enable**: Active automatically in Open Gate `23.98P / 24.00P / 25.00P / 29.97P` whenever **HDMI RAW output is OFF**.
+- **Boundaries**: Applies only to Open Gate 4-framerate standard HDMI monitoring; 16:9 modes stay full-width and HDMI RAW stays stock.
 
 ### 6. Internal Uncompressed 12-bit Bayer RAW Recording (`RAW-A v1.0` · Tested & Daily-Ready) `raw-a`
 
 - **What it does**: Records true pre-demosaic **12-bit uncompressed Bayer RAW** directly to **Slot 1 CFexpress Type B** with no external Atomos recorder required, while preserving concurrent stock `.MOV` recording (with 24-bit/48 kHz PCM audio) and live LCD/EVF monitoring.
 - **Specs**:
-  - Supports **Open Gate 4:3 `3840×2880` (`23.98P / 24.00P`, ~`423 MB/s`)** and **4K 16:9 (`23.98 / 24 / 25 / 29.97P`, ~`321–402 MB/s`)**; safely auto-skips 8K / 5.8K modes.
+  - Supports **Open Gate 4:3 `3840×2880` (`23.98P / 24.00P` ~`423 MB/s`, `25.00P` ~`441 MB/s`, recommend H.265 100–200M)** and **4K 16:9 (`23.98 / 24 / 25 / 29.97P`, ~`321–402 MB/s`)**; conservatively auto-skips RAW in **Open Gate `29.97P`** (near CFexpress sustained limit) and 8K / 5.8K modes so `.MOV` records cleanly with zero silent drops.
   - **Daily-ready fixes**: Anti-overwrite clip numbering across reboots/card swaps (`G50000.FRW .. G59999.FRW`), uncapped duration and clip count, graceful card-full / I/O-error recovery without freezing the camera.
   - **Per-frame live camera metadata**: Embeds live camera WB, ISO, shutter, aperture, FPS, and A/V sync ticks into every frame. Paired with the included zero-dependency Rust CLI [`tools/fraw-tool/`](./tools/fraw-tool/) to stream directly from CFexpress into color-calibrated **CinemaDNG + 24-bit/48 kHz BWF WAV** (including bit-exact **`--compression sof3` lossless JPEG compression**, cutting disk size ~50%) for DaVinci Resolve.
 - **How to enable**: Always armed when loaded — simply press record in Open Gate or 4K mode. `.FRW` RAW clips write to the Slot 1 CFexpress root (`G5xxxx.FRW`) alongside companion metadata (`DCIM/101_FUJI/O5xxxx.BIN`) and stock `.MOV`.
@@ -75,7 +75,7 @@ None of the modules alter Fujifilm's UI text strings (keeping every camera langu
 | Mode / Reference | Readout → Output | Physical Area | 35mm Eq. | Area Comparison |
 | :--- | :--- | :--- | :--- | :--- |
 | **GFX100 II Full 4:3** (Ref) | `11648×8736` | `43.8 × 32.9 mm` (`1,439 mm²`) | `0.79×` | 100% GFX 4:3 |
-| **Open Gate 4:3 (23.98/24P)** | `11520×8640` → **`3840×2880`** | **`43.3 × 32.5 mm`** (`1,407 mm²`) | **`≈ 0.80×`** | **97.8%** GFX 4:3 / **1.63×** FF 3:2 |
+| **Open Gate 4:3 (23.98–29.97P)** | `11520×8640` → **`3840×2880`** | **`43.3 × 32.5 mm`** (`1,407 mm²`) | **`≈ 0.80×`** | **97.8%** GFX 4:3 / **1.63×** FF 3:2 |
 | **8K → 4K Oversampling** | `7680×4320` → **`3840×2160`** | **`28.9 × 16.2 mm`** (`469 mm²`) | **`1.25×` (APS-H)** | **1.35×** Super35 / **1.51×** APS-C |
 | *35mm Full Frame 16:9 (Ref)* | — | `36.0 × 20.25 mm` (`729 mm²`) | `1.00×` | Standard 16:9 Full Frame |
 | *Super35 / APS-C 16:9 (Ref)* | — | `24.9×14.0` / `23.5×13.2 mm` | `1.45×` / `1.53×` | Smaller than 8K→4K APS-H |

@@ -2,7 +2,7 @@
 
 Combines four video modules into a single zero-conflict RAM-only manifest
 for GFX100 II v2.50 and v2.51:
-  1. `opengate-24p`   (3840x2880 4:3 Open Gate @ 23.98P & 24.00P, 0.000 ppm dual-HTS, PDAF, playback)
+  1. `opengate-24p`   (3840x2880 4:3 Open Gate @ 23.98P / 24.00P / 25.00P / 29.97P, 0.000 ppm dual-HTS, PDAF, playback)
   2. `oversampled-4k` (7680x4320 1x1 -> 3840x2160 2.000x hardware RZL2 oversampling @ 23.98..29.97P)
   3. `shutter-180`    (reload-safe 180-degree shutter speed auto-follow in Movie S/M manual mode)
   4. `fast-waveform`  (30 ms white waveform refresh)
@@ -10,7 +10,7 @@ for GFX100 II v2.50 and v2.51:
 Coexistence architecture inside Section 4 RX cave `[0x016F5368, 0x016F6000)` (3,224 B total):
   - `[0x016F5368 .. 0x016F53F0)`: `opengate-24p` pre-cave (2 chain links to `oversampled-4k` AF stubs)
   - `[0x016F53F0 .. 0x016F5400)`: `shutter-180` tail (100% verbatim; volatile state at `0x01DF5FFC`)
-  - `[0x016F5400 .. 0x016F5BFC)`: `opengate-24p` trampoline + sec5/sec6 tables + CCD 348 GF, OB, ISP and DPC + PDAF/FOV (1 chain link at `0x016F5434`)
+  - `[0x016F5400 .. 0x016F5C00)`: `opengate-24p` trampoline + sec5/sec6 tables + CCD 348 GF, OB, ISP and DPC + PDAF/FOV/CCD-router (1 chain link at `0x016F5434`)
   - `[0x016F5C00 .. 0x016F5D38)`: `oversampled-4k` leaf apply helper + 11 sec5 pairs + 4 stubs (312 B)
   - `[0x016F5F00 .. 0x016F5FA0)`: waveform installer (160 B, 552 B free across both gaps)
 """

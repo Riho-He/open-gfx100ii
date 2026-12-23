@@ -415,6 +415,7 @@ function renderModules() {
   liveHost.innerHTML = "";
   resHost.innerHTML = "";
   const hasRaw = state.selected.has("raw-a");
+  const hasOg = state.selected.has("og-24p");
 
   for (const m of state.catalog.modules) {
     const isSel = state.selected.has(m.id);
@@ -422,6 +423,7 @@ function renderModules() {
     row.className = "mod-row" + (isSel ? " selected" : "") + (m.buildable ? "" : " reserved");
     row.dataset.id = m.id;
     let s4 = m.sec4_rx_bytes + m.sec4_data_bytes;
+    if (m.id === "oversampled-4k" && !hasOg) s4 = 356;
     if (m.id === "hdmi-4x3" && hasRaw) s4 = 28 + 116;
     const bssShow = (m.id === "raw-a" && state.compactBss) ? m.compact_bss_bytes : m.bss_bytes;
     const tagCls = m.buildable ? "live" : "reserved";
