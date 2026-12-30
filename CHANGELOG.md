@@ -97,7 +97,7 @@ python3 scripts/build_packager.py
 ### 中文
 
 - **修复 Open Gate 23.98P / 24.00P 暗场亮点（前端静态坏点校正）**
-  - 感谢社区提供暗场对照样片。测试发现，即使刚在机内执行过 `PIXEL MAPPING`，Open Gate 画面中仍会出现位置固定的亮点。
+  - 感谢 [@markerchun](https://github.com/Riho-He/open-gfx100ii/issues/3) 提供 GFX100 II v2.51 暗场对照样片与实机测试。测试发现，即使刚在机内执行过 `PIXEL MAPPING`，Open Gate 画面中仍会出现位置固定的亮点。
   - 一位用户在 GFX100 II v2.51 上盖好镜头盖，以 ISO 800、24P、F-Log2 拍摄暗场。H.265 画面中可见约 43 个亮点，12-bit `.FRW` RAW 中有 13 个坏点超过 `+4 DN` 阈值。同一机身分别用原厂和打补丁后的 4K 16:9 模式拍摄时，传感器相同区域均未检出坏点。
   - **根因与修复**　此前 Open Gate 读取的静态坏点表项为空。本版将 Open Gate 成像通路的静态坏点校正（DPC）查询改为读取机身已有的全幅 4:3 坏点表，直接使用本机的校准数据。
   - **保留 PDAF 校正链路**　原厂共享校准表、全局传感器模式码和独立的相位对焦坏点校正通路均保持不变。补丁不会改写机身保存的校准数据。
@@ -141,7 +141,7 @@ python3 scripts/build_packager.py
 ### English
 
 - **Fix Open Gate 23.98P / 24.00P Hot Pixels (Static Defect Pixel Correction)**
-  - Thanks to community testing that identified persistent bright pixels in Open Gate footage, even immediately after performing in-camera `PIXEL MAPPING`.
+  - Thanks to [@markerchun](https://github.com/Riho-He/open-gfx100ii/issues/3) for GFX100 II v2.51 on-camera testing and dark-frame comparison samples that identified persistent bright pixels in Open Gate footage, even immediately after performing in-camera `PIXEL MAPPING`.
   - In one reported dark-frame test on a GFX100 II v2.51 at ISO 800, 24P, F-Log2, approximately 43 bright pixels were visible in H.265 footage and 13 defective pixels exceeded `+4 DN` in 12-bit `.FRW` RAW. The same physical sensor area produced clean footage in stock and patched 4K 16:9 modes.
   - **Root cause & fix** — Open Gate was referencing an empty static defect correction entry. This release redirects the imaging DPC lookup exclusively for Open Gate to the camera's existing full-sensor 4:3 defect map, allowing the image-processing pipeline to use the camera's own calibrated defect data.
   - **PDAF protection** — Preserves the original shared calibration tables, global sensor mode code and independent phase-detection defect correction path. No changes to the camera's stored calibration data.
@@ -189,7 +189,7 @@ python3 scripts/build_packager.py
 ### 中文
 
 - **修复 Open Gate 23.98P / 24.00P 阴影滚动水平条纹（Banding）**：
-  - 感谢社区测试反馈：此前所有 Open Gate 版本在暗部拉亮播放时会出现轻微的周期性滚动水平条纹（在 `.FRW` RAW、F-Log2 与 H.265 均可见，在原厂 4K 16:9 中不存在）。
+  - 感谢 [@markerchun](https://github.com/Riho-He/open-gfx100ii/issues/3) 实机测试反馈：此前所有 Open Gate 版本在暗部拉亮播放时会出现轻微的周期性滚动水平条纹（在 `.FRW` RAW、F-Log2 与 H.265 均可见，在原厂 4K 16:9 中不存在）。
   - **根因与修复**：Open Gate 时序行 `timing_row[113]`（实际行周期 `HTS = 494 / 496`）此前从 GFX100 II 原厂 `row 81`（`HTS = 508 / 510`）复制辅助项 `TROW_AUX0 / TROW_AUX1 / TROW_AUX2`，导致板载 DC-DC 电源 PWM 同步时钟分频与 IBIS 载波 `FreqMode` 停留在 `HTS = 508` 档位（`FreqMode = 1`），与 `HTS = 494` 行频失锁产生拍频干扰。本版改为对齐同为 `HTS = 494 / 496` 的原厂 4K 16:9 `row 79`（`FreqMode = 4`，`ch1/ch3` 分频与 `494 = 26×19` 整数锁相，同步将电子快门时间偏置 `TROW_AUX2` 校准为 `408`）。
   - **零回归边界**：仅调整 Open Gate 独占行 `timing_row[113]` 的 3 处只读查表偏移，补丁字数与引导链布局零增长，不触碰任何原厂模式；同步生效于 GFX100 II `v2.50` / `v2.51` 双版本及全部包含 `og-24p` 的构建目标（`--target full`、`--target r3`、`--target og-24p` 与 `--features` / `--ui` 定制组合）。
   - **验证结果**：新增双版本 `TROW_AUX0/1/2 == row 79` 离线 Unicorn 回归断言（`tests/` 全量 14 项通过、`scripts/release_audit.py` 0 告警）；并在真实 GFX100 II v2.50 机身上完成极限暗部（12-bit RAW 阴影均值仅高于黑电平 `+0.9 DN`）与原厂 4K 16:9 同机位 A/B 实拍对比——修复后 Open Gate 在光学黑边、12-bit RAW 阴影频谱及 10-bit H.265 同暗部区域中均无周期水平条纹，暗部噪底与原厂 4K 16:9 基准完全一致。
@@ -198,7 +198,7 @@ python3 scripts/build_packager.py
 ### English
 
 - **Fix Open Gate 23.98P / 24.00P Shadow Line Banding**:
-  - Thanks to community test feedback identifying faint moving horizontal shadow banding unique to Open Gate (visible across `.FRW` RAW, F-Log2, and H.265, absent in stock 4K 16:9).
+  - Thanks to [@markerchun](https://github.com/Riho-He/open-gfx100ii/issues/3) for on-camera test feedback identifying faint moving horizontal shadow banding unique to Open Gate (visible across `.FRW` RAW, F-Log2, and H.265, absent in stock 4K 16:9).
   - **Root cause & fix**: Open Gate's `timing_row[113]` (`HTS = 494 / 496`) previously copied `TROW_AUX0 / TROW_AUX1 / TROW_AUX2` from stock GFX100 II `row 81` (`HTS = 508 / 510`), selecting `FreqMode = 1` instead of `FreqMode = 4` for the board DC-DC regulator PWM sync clocks and IBIS carrier — causing an unlocked beat against the `HTS = 494` line rate. `v0.3.1` aligns `TROW_AUX0/1/2[113]` to stock 4K 16:9 `row 79` (same `HTS = 494 / 496`, `FreqMode = 4` integer-locked via `494 = 26×19`, and exact electronic shutter offset `TROW_AUX2 = 408`).
   - **Zero-regression footprint**: Changes only 3 read-only table offsets on Open Gate's isolated `timing_row[113]` with zero code-cave growth and zero impact on any stock mode. Applies across both GFX100 II `v2.50` and `v2.51` for every build containing `og-24p` (`--target full`, `--target r3`, `--target og-24p`, and `--features` / `--ui` custom bundles).
   - **Verification**: Added dual-version Unicorn regression checks verifying `TROW_AUX0/1/2[113] == row 79` (`14/14` tests pass, `release_audit.py` clean). Verified on real GFX100 II v2.50 hardware in an extreme deep-shadow A/B test (`+0.9 DN` above 12-bit RAW black level) against stock 4K 16:9: both 12-bit RAW (optical black + active shadow FFT) and 10-bit H.265 match stock 4K 16:9's noise floor with zero periodic horizontal banding.
@@ -271,7 +271,7 @@ python3 scripts/build_packager.py
 
 ### English
 
-Open Gate, R2 and R3 now accept the [official GFX ETERNA 55 v1.20 download](https://www.fujifilm-x.com/global/support/download/firmware/cameras/gfx-eterna-55/). The same commands still work with v1.10. Place `GXUP0009.DAT` in `firmware/`. The builder prefers v1.20 when both files are present. Use `--eterna-dat <path>` to choose one.
+Open Gate, R2 and R3 now accept the [official GFX ETERNA 55 v1.20 download](https://www.fujifilm-x.com/global/support/download/firmware/cameras/gfx-eterna-55/). Thanks to @CarpYang for reporting this in [#1](https://github.com/Riho-He/open-gfx100ii/issues/1). The same commands still work with v1.10. Place `GXUP0009.DAT` in `firmware/`. The builder prefers v1.20 when both files are present. Use `--eterna-dat <path>` to choose one.
 
 Keep `--fw-version` set to your GFX100 II firmware (2.50 or 2.51). Never install the ETERNA updater on the GFX100 II. For each camera version, both ETERNA inputs produced byte-identical manifests and R3 boot files. Existing cards need no rebuild for this change.
 

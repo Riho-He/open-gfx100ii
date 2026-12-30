@@ -3,7 +3,7 @@
 
 Synthesizes verified Section 4 `.ram_patches.json` manifests locally from user-supplied
 official Fujifilm `.DAT` firmware updaters (never distributed in this repository), and
-optionally invokes an external `fujimod` packager to generate byte-audited Slot 2 SD card
+optionally invokes an external `openfugaku-tools` (`fujimod-recovery`) packager to generate byte-audited Slot 2 SD card
 boot files (`ffboot.bin` + `marble_init.bin`).
 
 Examples:
@@ -408,7 +408,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Output directory for local manifests and stream cache (gitignored; default: ./build).",
     )
     p.add_argument("--no-cache", action="store_true", help="Disable unpacked stream cache under <out-dir>/cache.")
-    p.add_argument("--sd-card", action="store_true", help="Package Slot 2 SD card files via external fujimod packager.")
+    p.add_argument("--sd-card", action="store_true", help="Package Slot 2 SD card files via external openfugaku-tools (fujimod-recovery) packager.")
     p.add_argument("--packager", type=str, default=None, help="Slot 2 executable built by python3 scripts/build_packager.py.")
     p.add_argument("--recipe", type=str, default=None, help="Path to Slot 2 boot recipe JSON (default: recipes/gfx100ii_v250_slot2.json).")
     p.add_argument("--zip", action="store_true", help="Also emit a verified ZIP archive alongside the SD card folder.")

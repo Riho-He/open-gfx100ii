@@ -396,7 +396,7 @@ def package_slot2_sd_card(
     zip_name: str | None = None,
     recipe_bytes: Optional[bytes] = None,
 ) -> dict:
-    """Invoke external `fujimod` SD packager and perform byte-exact `ffboot.bin` / `marble_init.bin` audit."""
+    """Invoke external `openfugaku-tools` (`fujimod-recovery`) SD packager and perform byte-exact `ffboot.bin` / `marble_init.bin` audit."""
     if not packager.is_file():
         raise FileNotFoundError(f"Packager binary not found: {packager}")
     if recipe_bytes is None and not recipe.is_file():

@@ -1,6 +1,6 @@
 # open-gfx100ii
 
-**简体中文** | [English](./README.en.md) | [更新日志](./CHANGELOG.md) | [AI 一键部署指引](./DEPLOY_PROMPT.md) | [详细规格与实测](./ACHIEVEMENTS.md)
+**简体中文** | [English](./README.en.md) | [更新日志](./CHANGELOG.md) | [AI 一键部署指引](./DEPLOY_PROMPT.md) | [详细规格与实测](./ACHIEVEMENTS.md) | [上游与致谢](./UPSTREAM.md)
 
 **FUJIFILM GFX100 II 纯内存（Slot 2 RAM-Only）开源视频、RAW 内录与监看增强套装（v0.3.4）。**
 
@@ -12,7 +12,7 @@
 
 ![open-gfx100ii 总览](./docs/assets/01-overview-zh.svg)
 
-[一、六大功能详解](#一六大功能详解) · [二、相机冷启动与还原](#二相机冷启动与还原) · [三、制作启动卡（AI 陪跑 / 图形勾选 / 命令行）](#三制作启动卡) · [四、RAW 后期导出（fraw-tool）](#四raw-素材后期导出fraw-tool) · [五、后续研究方向](#五后续研究方向)
+[一、六大功能详解](#一六大功能详解) · [二、相机冷启动与还原](#二相机冷启动与还原) · [三、制作启动卡（AI 陪跑 / 图形勾选 / 命令行）](#三制作启动卡) · [四、RAW 后期导出（fraw-tool）](#四raw-素材后期导出fraw-tool) · [五、后续研究方向](#五后续研究方向) · [七、致谢与上游项目](#七致谢与上游项目)
 
 ---
 
@@ -292,6 +292,7 @@ open-gfx100ii/
 ├── DEPLOY_PROMPT.md                 # AI Agent 零基础陪跑部署提示词
 ├── ACHIEVEMENTS.md                  # 实测成果与详细技术规格
 ├── CHANGELOG.md                     # 版本更新日志
+├── UPSTREAM.md                      # 上游项目、协议边界、公开标准与社区致谢
 ├── LICENSE                          # GNU General Public License v3.0
 ├── requirements.txt                 # Python 依赖
 ├── docs/assets/                     # 中英文 SVG 矢量示意图
@@ -326,10 +327,24 @@ GFX_FIRMWARE_DIR=./firmware python3 -m unittest discover -s tests -v
 
 ---
 
-## 七、法律声明与开源协议
+## 七、致谢与上游项目
+
+`open-gfx100ii` 离不开富士开源生态、底层编译/分析工具链以及社区朋友的贡献（完整依赖、公开标准、标定数据来源与协议清单见 [**`UPSTREAM.md`**](./UPSTREAM.md)）：
+
+- **上游 Slot 2 启动工具链**：特别感谢 [**`openfugaku/openfugaku-tools`**](https://github.com/openfugaku/openfugaku-tools)（原 [`justjake/fujimod`](https://github.com/justjake/fujimod) / [FujiMod](https://fujimod.com/)，作者 Jake Teton-Landis `justjake` 与 OpenFugaku / FujiMod / FujiHack 社区贡献者，`GPL-2.0-only`，固定版本 [`98e18fe`](https://github.com/openfugaku/openfugaku-tools/commit/98e18fef3ba438b17f2c9bde06bc032f284059a9)）提供的 XP5 Slot 2 纯内存 `sd-boot-v1` 恢复加载器、`fujimod-recovery` crate 与 `Recipe` / `RamPatches` 接口。
+- **开源工具与离线验证引擎**：感谢 [Capstone](https://github.com/capstone-engine/capstone)（`BSD-3-Clause`）、[pyelftools](https://github.com/eliben/pyelftools)（`Public Domain`）、[Unicorn Engine](https://github.com/unicorn-engine/unicorn)（可选，`GPL-2.0-only`）、[LLVM / Clang](https://github.com/llvm/llvm-project)（`Apache-2.0 WITH LLVM-exception`）与 [Rust / Cargo](https://github.com/rust-lang/rust)（`MIT OR Apache-2.0`）。
+- **社区贡献者**：
+  - [**`@markerchun`**](https://github.com/markerchun)（[#2](https://github.com/Riho-He/open-gfx100ii/issues/2)、[#3](https://github.com/Riho-He/open-gfx100ii/issues/3)）：提出 HDMI 4:3 与 RAW 需求，完成 GFX100 II v2.51 实机测试并反馈暗部横纹（v0.3.1）与暗场坏点（v0.3.2），贡献原始 GPL-3.0 多帧 RAW 降噪算法、实测数据及四语言 GUI 翻译（v0.3.3）。
+  - [**`@Yuqian-Shi`**](https://github.com/Yuqian-Shi)（[#4](https://github.com/Riho-He/open-gfx100ii/pull/4)、[#6](https://github.com/Riho-He/open-gfx100ii/pull/6)–[#9](https://github.com/Riho-He/open-gfx100ii/pull/9)）：修复 `fraw-tool recover` 覆盖风险、补充回归测试并持续改进 `fraw-tool` 稳健性。
+  - [**`@CarpYang`**](https://github.com/CarpYang)（[#1](https://github.com/Riho-He/open-gfx100ii/issues/1)）：反馈 ETERNA 55 v1.10 下架并推动 v1.20 自动识别支持（v0.2.1）。
+  - [**`@xpleasediex`**](https://github.com/xpleasediex)（[#5](https://github.com/Riho-He/open-gfx100ii/issues/5)）：反馈打包器配置痛点及跨平台 / 非 Apple Silicon Clang 编译 `raw-a` 的 `.rodata.str1.1` 溢出问题（v0.3.3 & v0.3.4）。
+
+---
+
+## 八、法律声明与开源协议
 
 - **非官方独立研究项目**：本项目为独立、非商业开源研究，与富士胶片株式会社（FUJIFILM Corporation）无任何隶属、授权、背书或赞助关系（This independent open-source project is **not affiliated** with, endorsed by, authorized by, or sponsored by FUJIFILM Corporation）。
-- **商标声明（Trademarks）**："FUJIFILM"、"GFX"、"GFX100 II"、"GFX ETERNA" 与 "Premista" 为 FUJIFILM Corporation 及其关联公司的注册商标或商标；"Apple" 与 "ProRes" 为 Apple Inc. 的商标（registered trademarks or **trademark** property of their respective owners），仅作技术互操作性描述引用。
+- **商标声明（Trademarks）**："FUJIFILM"、"GFX"、"GFX100 II"、"GFX ETERNA" 与 "Premista" 为 FUJIFILM Corporation 及其关联公司的注册商标或商标；"Apple" 与 "ProRes" 为 Apple Inc. 的商标；"Adobe"、"DNG" 与 "CinemaDNG" 为 Adobe Inc. 的商标；"Blackmagic Design" 与 "DaVinci Resolve" 为 Blackmagic Design Pty. Ltd. 的商标；"Sony" 为 Sony Group Corporation 的商标；"Atomos" 与 "Ninja" 为 Atomos Limited 的商标；"CFexpress" 为 CompactFlash Association 的商标（registered trademarks or **trademark** property of their respective owners），均仅作技术互操作性描述引用。
 - **零版权固件承诺**：本仓库不托管也不分发任何受版权保护的原厂固件二进制、固件差分或内存转储；所有补丁均由用户基于自备官方固件在本地实时合成。
 - **免责声明（No Warranty）**：本软件按“现状”（"AS IS"）提供，不附带任何明示或暗示的担保（without **warranty** of any kind）。即便采用纯内存（**RAM-only**）Slot 2 启动，修改相机运行时行为仍存在风险；正式拍摄前请务必核对固件版本与电量并充分实测。
-- **开源协议**：采用 **GNU General Public License v3.0 (GPL-3.0)** 许可协议（详见 [`LICENSE`](./LICENSE)）。[`openfugaku-tools`](https://github.com/openfugaku/openfugaku-tools)（GPL-2.0-only）等独立上游工具未打包在本仓库内，遵循其各自协议。
+- **开源协议**：本项目主代码采用 **GNU General Public License v3.0 (GPL-3.0)** 许可协议（详见 [`LICENSE`](./LICENSE)）。为与上游 [`openfugaku-tools`](https://github.com/openfugaku/openfugaku-tools)（`GPL-2.0-only`）保持完全的许可兼容，独立主机侧包装器 [`tools/gfx100ii-sd-card.rs`](./tools/gfx100ii-sd-card.rs) 显式采用 **`GPL-2.0-only`** 许可，并由构建脚本严格作为外部 CLI 进程外调用；完整协议边界与第三方声明详见 [`UPSTREAM.md`](./UPSTREAM.md)。

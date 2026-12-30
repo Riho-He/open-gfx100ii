@@ -1,3 +1,11 @@
+// SPDX-License-Identifier: GPL-2.0-only
+// Copyright (c) 2026 Riho-He (open-gfx100ii contributors)
+//
+// Explicitly licensed under GPL-2.0-only so it links cleanly with upstream
+// `openfugaku/openfugaku-tools` (`fujimod-recovery`, formerly `justjake/fujimod`,
+// by Jake Teton-Landis and OpenFugaku/FujiMod contributors, GPL-2.0-only).
+// See UPSTREAM.md for the GPL-3.0 / GPL-2.0-only repository boundary.
+
 //! Host-side wrapper for open-gfx100ii. Build with python3 scripts/build_packager.py.
 //! The caller supplies the recipe JSON. Only the two Slot 2 boot files are exported.
 
