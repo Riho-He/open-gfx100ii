@@ -2602,7 +2602,7 @@ fn run() -> Result<(), String> {
                 let frm = FrameHeader::from_ra5f(ft, GFX100II_WB_DAYLIGHT_Q16, 0x0100_0000);
                 let le16 = unpack_to_le16(&fhdr, &rec_buf[ft.src_lead as usize..ft.copy_len as usize])?;
                 let ppm = render_ppm16(&fhdr, &frm, &le16);
-                fs::write(&out_p, ppm).map_err(|e| format!("{e}"))?;
+                new_export_file(&out_p)?.write_all(&ppm).map_err(|e| format!("write preview: {e}"))?;
                 println!(
                     "{{\"command\":\"preview\",\"format\":\"RA5F\",\"frame_seq\":{},\"output\":\"{}\"}}",
                     ft.frame_seq, json_escape(&out_p.display().to_string())
@@ -2616,7 +2616,7 @@ fn run() -> Result<(), String> {
             let payload = &segs[f.seg_idx][p_off + lead..p_off + f.header.payload_bytes as usize];
             let le16 = unpack_to_le16(&fhdr, payload)?;
             let ppm = render_ppm16(&fhdr, &f.header, &le16);
-            fs::write(&out_p, ppm).map_err(|e| format!("{e}"))?;
+            new_export_file(&out_p)?.write_all(&ppm).map_err(|e| format!("write preview: {e}"))?;
             println!(
                 "{{\"command\":\"preview\",\"frame_seq\":{},\"output\":\"{}\"}}",
                 f.header.frame_seq, json_escape(&out_p.display().to_string())
