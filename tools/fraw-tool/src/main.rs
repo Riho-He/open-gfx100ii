@@ -2542,6 +2542,9 @@ fn run() -> Result<(), String> {
                 return cmd_inspect_or_verify_ra5f(cmd, &paths[0]);
             }
             let (fhdr, _segs, frames, warnings) = scan_segments(&paths, cmd == "inspect")?;
+            if cmd == "verify" && frames.is_empty() {
+                return Err("verify: no valid FRAW frames found".into());
+            }
             let total_dropped: u64 = frames.iter().map(|f| u64::from(f.header.dropped_since_prev)).sum();
             let min_free = frames.iter().map(|f| f.header.pool_free_slots).min().unwrap_or(0);
             let mut seq_gaps = 0u64;
@@ -2614,6 +2617,9 @@ fn run() -> Result<(), String> {
                 return Ok(());
             }
             let (fhdr, segs, frames, warnings) = scan_segments(&inputs, true)?;
+            if frames.is_empty() {
+                return Err("recover: no valid FRAW frames found".into());
+            }
             let mut w = create_recovery_output(&out_p)?;
             let mut hdr_copy = fhdr.raw;
             hdr_copy[0x20..0x24].copy_from_slice(&0u32.to_le_bytes()); // merged segment 0
@@ -2715,9 +2721,12 @@ fn run() -> Result<(), String> {
                 }
             }
             let out_d = out_dir.ok_or("export-cdng requires -o <out_dir>")?;
-            fs::create_dir_all(&out_d).map_err(|e| format!("{e}"))?;
             let t0 = Instant::now();
             let (fhdr, segs, frames, warnings) = scan_segments(&inputs, true)?;
+            if frames.is_empty() {
+                return Err("export-cdng: no valid FRAW frames found".into());
+            }
+            fs::create_dir_all(&out_d).map_err(|e| format!("{e}"))?;
             check_export_paths(&out_d, "frame", frames.iter().map(|f| f.header.frame_seq))?;
             let total_payload_bytes: usize = frames.iter().map(|f| f.header.payload_bytes as usize).sum();
             let baseline_ev_x100 = (baseline_ev * 100.0).round() as i32;
