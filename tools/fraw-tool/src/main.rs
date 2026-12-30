@@ -555,6 +555,15 @@ impl Rm6eExt {
 }
 
 fn detect_ra5f_rec_bytes(file: &File, file_size: u64, meta_rec_bytes: usize) -> Result<usize, String> {
+    probe_ra5f_rec_bytes(file, file_size, meta_rec_bytes, false)
+}
+
+fn probe_ra5f_rec_bytes(
+    file: &File,
+    file_size: u64,
+    meta_rec_bytes: usize,
+    allow_later: bool,
+) -> Result<usize, String> {
     if file_size < 128 {
         return Err(format!("RA5F file too small: {file_size} B"));
     }
@@ -582,7 +591,14 @@ fn detect_ra5f_rec_bytes(file: &File, file_size: u64, meta_rec_bytes: usize) -> 
     // A CCD 303 frame can exceed 55 MB. Search bounded blocks and include
     // the next 60 bytes so an aligned footer spanning a block is visible.
     const BLOCK: usize = 1024 * 1024;
-    let end = file_size.min(64 * 1024 * 1024) as usize;
+    // Recovery can look beyond a damaged first footer without buffering whole frames.
+    const MAX_RECORD: usize = 64 * BLOCK;
+    let limit = if allow_later { 2 * MAX_RECORD } else { MAX_RECORD };
+    let end = file_size.min(limit as u64) as usize;
+    // An apparent later footer embedded in the payload must never take precedence
+    // over a valid first footer. Finish the original search before using it.
+    let mut fallback = None;
+    let mut conflicting = false;
     let mut blob = vec![0u8; end.min(BLOCK + 60)];
     for start in (0..end).step_by(BLOCK) {
         let len = blob.len().min(end - start);
@@ -591,18 +607,49 @@ fn detect_ra5f_rec_bytes(file: &File, file_size: u64, meta_rec_bytes: usize) -> 
         }
         read_exact_at(file, &mut blob[..len], start as u64)?;
         for i in (0..=len - 64).step_by(4) {
-            if &blob[i..i + 4] == b"RA5F" {
-                if let Some(ft) = Ra5fFooter::parse(&blob[i..i + 64]) {
-                    let pos = start + i;
-                    let clen = ft.copy_len as usize;
-                    if ft.crc_ok && clen > 0 && (clen == pos || clen + 64 == pos) {
-                        return Ok(pos + 64);
-                    }
-                }
+            if &blob[i..i + 4] != b"RA5F" {
+                continue;
             }
+            let Some(ft) = Ra5fFooter::parse(&blob[i..i + 64]) else { continue };
+            let clen = ft.copy_len as usize;
+            if !ft.crc_ok || clen == 0 || clen > MAX_RECORD - 64 {
+                continue;
+            }
+            let end_off = start + i + 64;
+            let plain = clen + 64;
+            let extended = clen + 128;
+            if end_off == plain || (end_off == extended && extended <= MAX_RECORD) {
+                return Ok(end_off);
+            }
+            if !allow_later {
+                continue;
+            }
+            // A later footer must end on a record boundary measured from byte zero.
+            // copy_len excludes the footer and the optional RM6E extension.
+            let candidate = match (end_off % plain == 0, extended <= MAX_RECORD && end_off % extended == 0) {
+                (true, false) => plain,
+                (false, true) => extended,
+                (true, true) => {
+                    // Short records can fit both strides. Require a valid RM6E to disambiguate.
+                    let mut ext = [0u8; 64];
+                    read_exact_at(file, &mut ext, (end_off - 128) as u64)?;
+                    if Rm6eExt::parse(&ext).is_none() {
+                        continue;
+                    }
+                    extended
+                }
+                _ => continue,
+            };
+            if let Some(previous) = fallback {
+                conflicting |= previous != candidate;
+            }
+            fallback = Some(candidate);
         }
     }
-    Err("could not locate valid RA5F commit footer".into())
+    if conflicting {
+        return Err("inconsistent RA5F record sizes during recovery".into());
+    }
+    fallback.ok_or_else(|| "could not locate valid RA5F commit footer".into())
 }
 
 #[allow(dead_code)]
@@ -2539,8 +2586,19 @@ fn run() -> Result<(), String> {
                 let fsize = fs::metadata(&inputs[0]).map_err(|e| format!("{e}"))?.len();
                 let file = File::open(&inputs[0]).map_err(|e| format!("{e}"))?;
                 let meta = auto_discover_meta(&inputs[0]).and_then(|p| parse_ra5a_meta_file(&p).ok());
-                let rec_bytes = detect_ra5f_rec_bytes(&file, fsize, meta.as_ref().map_or(0, |m| m.frame_rec_bytes))?;
-                let idx = scan_ra5f_index(&file, fsize, rec_bytes)?;
+                let hint = meta.as_ref().map_or(0, |m| m.frame_rec_bytes);
+                let rec_bytes = probe_ra5f_rec_bytes(&file, fsize, hint, true)?;
+                let mut idx = scan_ra5f_index(&file, fsize, rec_bytes)?;
+                // A valid footer CRC alone does not prove that its payload fits
+                // the recovered stride. Only copy complete, compatible slots.
+                let indexed = idx.frames.len();
+                idx.frames.retain(|(_, ft, _)| {
+                    let len = ft.copy_len as usize;
+                    len > 0 && matches!(rec_bytes.checked_sub(len), Some(64 | 128))
+                });
+                if idx.frames.is_empty() {
+                    return Err("no complete RA5F records to recover".into());
+                }
                 let mut w = create_recovery_output(&out_p)?;
                 let mut buf = vec![0u8; rec_bytes];
                 for &(slot, _, _) in &idx.frames {
@@ -2548,7 +2606,7 @@ fn run() -> Result<(), String> {
                     w.write_all(&buf).map_err(|e| format!("{e}"))?;
                 }
                 w.flush().map_err(|e| format!("{e}"))?;
-                let warnings = idx.crc_bad + usize::from(idx.trailing_bytes > 0);
+                let warnings = idx.crc_bad + (indexed - idx.frames.len()) + usize::from(idx.trailing_bytes > 0);
                 println!(
                     "{{\"command\":\"recover\",\"format\":\"RA5F\",\"recovered_frames\":{},\"warnings\":{},\"output\":\"{}\"}}",
                     idx.frames.len(), warnings, json_escape(&out_p.display().to_string())
