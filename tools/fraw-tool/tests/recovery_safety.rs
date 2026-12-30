@@ -24,6 +24,9 @@ fn ra5f() -> Vec<u8> {
     footer[4] = 1; // sequence
     footer[24] = 64; // frame bytes
     footer[28] = 64; // copy length
+    footer[32] = 8; // width
+    footer[34] = 4; // height
+    footer[36] = 16; // padded stride
     seal(footer);
     record
 }
@@ -33,6 +36,10 @@ fn segment(index: u8) -> Vec<u8> {
     let mut data = vec![0; 4 * BLOCK]; // file header, frame header, payload, commit
     data[..8].copy_from_slice(b"FRAW\0\0\x01\0");
     data[0x20] = index;
+    data[0x30] = 32; // width
+    data[0x34] = 64; // height
+    data[0x38] = 64; // stride
+    data[0x74] = 4; // RAW16 LE
     seal(&mut data[..BLOCK]);
     let header = &mut data[BLOCK..2 * BLOCK];
     header[..4].copy_from_slice(b"FRMH");
@@ -168,6 +175,56 @@ fn refuses_symlink_to_input() {
         std::os::unix::fs::symlink("input.frw", out).unwrap();
         assert_conflict(c.recover(out).output().unwrap());
         assert!(out.is_symlink());
+    });
+}
+
+#[test]
+fn preview_only_writes_to_new_files() {
+    both_formats(|c, out| {
+        let input = c.dir.join("input.frw");
+        let preview = |path: &Path| {
+            Command::new(env!("CARGO_BIN_EXE_fraw-tool"))
+                .arg("preview")
+                .arg(&input)
+                .arg("-o")
+                .arg(path)
+                .output()
+                .unwrap()
+        };
+        let result = preview(out);
+        assert!(result.status.success(), "{result:?}");
+        let (w, h) = if c.inputs.len() == 1 {
+            (4, 2)
+        } else {
+            (16, 32)
+        };
+        let mut ppm = format!("P6\n{w} {h}\n65535\n").into_bytes();
+        ppm.extend(vec![0; w * h * 6]);
+        assert!(fs::read(out).unwrap() == ppm);
+
+        let reject = |path: &Path| {
+            let before = fs::read(path).unwrap();
+            let result = preview(path);
+            assert!(
+                fs::read(path).unwrap() == before,
+                "preview overwrote {path:?}"
+            );
+            assert!(!result.status.success(), "{result:?}");
+            assert!(String::from_utf8_lossy(&result.stderr).contains("cannot create"));
+        };
+        reject(&input);
+        let hard = c.dir.join("hard.ppm");
+        fs::hard_link(&input, &hard).unwrap();
+        reject(&hard);
+        #[cfg(unix)]
+        {
+            let link = c.dir.join("link.ppm");
+            std::os::unix::fs::symlink(&input, &link).unwrap();
+            reject(&link);
+            assert!(link.is_symlink());
+        }
+        fs::write(out, b"prior preview").unwrap();
+        reject(out);
     });
 }
 
