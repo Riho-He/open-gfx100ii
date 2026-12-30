@@ -78,17 +78,22 @@ fn both_formats(test: impl Fn(&Clip, &Path)) {
     run_cases(false, test);
 }
 
-fn run_cases(partial: bool, test: impl Fn(&Clip, &Path)) {
+fn case_dir() -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("recover-{}-{nonce}-{id}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    dir
+}
+
+fn run_cases(partial: bool, test: impl Fn(&Clip, &Path)) {
     for segmented in [false, true] {
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("recover-{}-{nonce}-{id}", std::process::id()));
-        fs::create_dir(&dir).unwrap();
+        let dir = case_dir();
         let (inputs, expected) = if segmented {
             fs::write(dir.join("first.frw"), segment(0)).unwrap();
             let merged = [segment(0).as_slice(), &segment(1)[4096..]].concat();
@@ -128,6 +133,115 @@ fn check_recovery(clip: &Clip, out: &Path) {
     let result = clip.recover(out).output().unwrap();
     assert!(result.status.success(), "{result:?}");
     assert!(fs::read(out).unwrap() == clip.expected);
+}
+
+fn ra5f_record(seq: u8, extended: bool) -> Vec<u8> {
+    let mut data = ra5f();
+    data[0] = seq;
+    data[64 + 4] = seq;
+    seal(&mut data[64..]);
+    if extended {
+        let mut ext = [0; 64];
+        ext[..4].copy_from_slice(b"RM6E");
+        seal(&mut ext);
+        data.splice(64..64, ext);
+    }
+    data
+}
+
+#[test]
+fn recovers_after_damaged_first_footer() {
+    for extended in [false, true] {
+        let dir = case_dir();
+        let input = dir.join("input.frw");
+        let out = dir.join("out.frw");
+        let mut bad = ra5f_record(1, extended);
+        *bad.last_mut().unwrap() ^= 1;
+        let good = [ra5f_record(2, extended), ra5f_record(3, extended)].concat();
+        let clip = [bad, good.clone(), b"partial".to_vec()].concat();
+        fs::write(&input, &clip).unwrap();
+        let verify = Command::new(env!("CARGO_BIN_EXE_fraw-tool"))
+            .arg("verify")
+            .arg(&input)
+            .output()
+            .unwrap();
+        assert!(!verify.status.success());
+        let result = Command::new(env!("CARGO_BIN_EXE_fraw-tool"))
+            .arg("recover")
+            .arg(&input)
+            .arg("-o")
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(fs::read(&input).unwrap(), clip);
+        assert_eq!(fs::read(out).unwrap(), good);
+        let report = String::from_utf8(result.stdout).unwrap();
+        assert!(report.contains("\"recovered_frames\":2,"), "{report}");
+        assert!(report.contains("\"warnings\":2"), "{report}");
+    }
+}
+
+#[test]
+fn recovery_skips_a_crc_valid_footer_with_the_wrong_copy_length() {
+    let dir = case_dir();
+    let mut bad = ra5f_record(1, false);
+    bad[64 + 28] = 192; // impossible for this 128-byte slot, even with a valid CRC
+    seal(&mut bad[64..]);
+    let good = ra5f_record(2, false);
+    let data = [bad, good.clone()].concat();
+    fs::write(dir.join("input.frw"), &data).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_fraw-tool"))
+        .current_dir(&dir)
+        .args(["recover", "input.frw", "-o", "out.frw"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(fs::read(dir.join("out.frw")).unwrap() == good);
+    assert!(fs::read(dir.join("input.frw")).unwrap() == data);
+    assert!(String::from_utf8_lossy(&result.stdout).contains("\"warnings\":1"));
+}
+
+#[test]
+fn recovery_rejects_bad_crc_and_misaligned_footers() {
+    let mut bad = ra5f();
+    *bad.last_mut().unwrap() ^= 1;
+    // The embedded plain record suggests 128 bytes, the extended one 192.
+    let mut conflict = [vec![0; 64], ra5f_record(2, true)].concat();
+    conflict[..128].copy_from_slice(&ra5f());
+    for tail in [bad.clone(), [vec![0; 4], ra5f()].concat(), conflict] {
+        let dir = case_dir();
+        let clip = [bad.clone(), tail].concat();
+        fs::write(dir.join("input.frw"), &clip).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_fraw-tool"))
+            .current_dir(&dir)
+            .args(["recover", "input.frw", "-o", "out.frw"])
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(!dir.join("out.frw").exists());
+        assert_eq!(fs::read(dir.join("input.frw")).unwrap(), clip);
+    }
+}
+
+#[test]
+fn recovery_prefers_a_valid_first_footer_over_embedded_data() {
+    let dir = case_dir();
+    let mut record = vec![0; 512];
+    record[128..256].copy_from_slice(&ra5f());
+    let footer = &mut record[448..];
+    footer.copy_from_slice(&ra5f()[64..]);
+    footer[24..28].copy_from_slice(&448u32.to_le_bytes());
+    footer[28..32].copy_from_slice(&448u32.to_le_bytes());
+    footer[34] = 28;
+    seal(footer);
+    fs::write(dir.join("input.frw"), &record).unwrap();
+    let clip = Clip {
+        dir,
+        inputs: vec!["input.frw"],
+        expected: record,
+    };
+    check_recovery(&clip, &clip.dir.join("out.frw"));
 }
 
 #[test]
