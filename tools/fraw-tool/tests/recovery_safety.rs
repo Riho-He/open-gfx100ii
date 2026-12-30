@@ -188,3 +188,52 @@ fn only_one_writer_can_claim_the_output() {
         assert!(fs::read(out).unwrap() == c.expected);
     });
 }
+
+fn empty_fraw(cmd: &str) {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("empty-{cmd}-{nonce}-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let mut corrupt = segment(0);
+    corrupt[4096 + 100] ^= 1; // bad FRMH CRC, not a header-only clip
+    for bytes in [&segment(0)[..4096], &corrupt[..]] {
+        let path = dir.join("empty.frw");
+        fs::write(&path, bytes).unwrap();
+        let invoke = |name: &str| {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_fraw-tool"));
+            command.current_dir(&dir).args([name, "empty.frw"]);
+            if matches!(name, "recover" | "export-cdng") {
+                command.args(["-o", "result"]);
+            }
+            command.output().unwrap()
+        };
+        let inspect = invoke("inspect");
+        assert!(inspect.status.success());
+        assert!(String::from_utf8_lossy(&inspect.stdout).contains("\"frames\":0,"));
+        let r = invoke(cmd);
+        assert!(!r.status.success(), "{cmd}: {r:?}");
+        if cmd != "verify" || bytes.len() == 4096 {
+            assert!(String::from_utf8_lossy(&r.stderr).contains("no valid FRAW frames"));
+        }
+        assert!(!dir.join("result").exists());
+        assert!(fs::read(path).unwrap() == bytes);
+    }
+}
+
+#[test]
+fn cannot_recover_empty_fraw() {
+    empty_fraw("recover");
+}
+
+#[test]
+fn cannot_export_empty_fraw() {
+    empty_fraw("export-cdng");
+}
+
+#[test]
+fn cannot_verify_empty_fraw() {
+    empty_fraw("verify");
+}
