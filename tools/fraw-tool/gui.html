@@ -862,7 +862,9 @@ function loadPreview(clip, frameIdx) {
     $("preview-placeholder").style.display = "block";
     $("preview-placeholder").textContent = t("previewError");
   };
-  img.src = `/api/preview?path=${encodeURIComponent(clip.path)}&frame=${f}&t=${Date.now()}`;
+  const query = new URLSearchParams({path: clip.path, frame: f, wb: $("opt-wb").value,
+    start_frame: Math.max(0, parseInt($("opt-start").value, 10) || 0), t: Date.now()});
+  img.src = `/api/preview?${query}`;
   renderClips();
 }
 
@@ -986,6 +988,7 @@ $("lang-select").onchange = () => {
   $(id).addEventListener("change", () => {
     if (id === "out-dir") refreshDisk();
     else updateDeck();
+    if (id === "opt-wb" || id === "opt-start") reloadPreview();
   });
   $(id).addEventListener("input", updateDeck);
 });
@@ -1004,7 +1007,10 @@ $("pick-out-btn").onclick = async () => {
 $("reveal-out-btn").onclick = () => apiPost("/api/reveal", { path: $("out-dir").value.trim() }).catch(() => {});
 $("select-all-btn").onclick = () => { state.clips.forEach((c) => state.selected.add(c.path)); renderClips(); };
 $("select-none-btn").onclick = () => { state.selected.clear(); renderClips(); };
-$("preview-reload-btn").onclick = () => { if (state.previewClip) loadPreview(state.previewClip, $("preview-frame-input").value); };
+function reloadPreview() {
+  if (state.previewClip) loadPreview(state.previewClip, $("preview-frame-input").value);
+}
+$("preview-reload-btn").onclick = reloadPreview;
 $("copy-cli-btn").onclick = () => {
   navigator.clipboard.writeText($("cli-preview").textContent);
   $("copy-cli-btn").textContent = t("copied");
@@ -1041,6 +1047,7 @@ $("preset-sof3").onclick = () => {
   $("opt-max").value = "";
   $("opt-start").value = "0";
   updateDeck();
+  reloadPreview();
 };
 $("preset-raw16").onclick = () => {
   state.compression = "raw16";
@@ -1049,6 +1056,7 @@ $("preset-raw16").onclick = () => {
   $("opt-max").value = "";
   $("opt-start").value = "0";
   updateDeck();
+  reloadPreview();
 };
 $("preset-test24").onclick = () => {
   state.compression = "sof3";
@@ -1056,6 +1064,7 @@ $("preset-test24").onclick = () => {
   $("opt-start").value = "0";
   $("opt-max").value = "24";
   updateDeck();
+  reloadPreview();
 };
 
 async function init() {

@@ -3,7 +3,9 @@ import importlib.util
 import io
 import json
 import re
+import struct
 import subprocess
+import zlib
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -17,6 +19,56 @@ spec.loader.exec_module(gui)
 
 
 class ConverterGuiTests(unittest.TestCase):
+    @staticmethod
+    def pixels(ppm, **kwargs):
+        png = gui.ppm16_to_png_bytes(ppm, **kwargs)
+        w, h = struct.unpack_from(">II", png, 16)
+        start = png.index(b"IDAT")
+        size = struct.unpack_from(">I", png, start - 4)[0]
+        raw = zlib.decompress(png[start + 4:start + 4 + size])
+        return [raw[i + 1:i + 1 + 3*w] for i in range(0, len(raw), 1 + 3*w)]
+
+    def test_preview_white_balance_is_applied_before_gamma(self):
+        ppm = b"P6\n1 1\n65535\n" + struct.pack(">3H", 8192, 8192, 8192)
+        neutral = self.pixels(ppm, neutral_q16=[65536, 65536, 65536])[0]
+        warm = self.pixels(ppm, neutral_q16=[32768, 65536, 65536])[0]
+        self.assertEqual(neutral, bytes([99, 99, 99]))
+        self.assertEqual(warm, bytes([137, 99, 99]))
+        self.assertEqual(self.pixels(ppm), self.pixels(ppm, neutral_q16=None))
+
+    def test_preview_cache_respects_wb_and_start_frame(self):
+        with tempfile.TemporaryDirectory() as td:
+            clip = Path(td) / "input.frw"
+            clip.write_bytes(b"fixture")
+            cls = gui.create_gui_handler(explicit_bin=Path(__file__))
+
+            def convert(args, **kwargs):
+                Path(args[args.index("-o") + 1]).write_bytes(b"P6\n1 1\n65535\n" + b"\x20\x00" * 3)
+                wb = args[args.index("--wb-info") + 1]
+                start = args[args.index("--start-frame") + 1]
+                red = 32768 if wb == "camera" else 49152 if start == "0" else 65536
+                info = json.dumps({"wb_neutral_q16": [red, 65536, 65536]})
+                return subprocess.CompletedProcess(args, 0, info)
+
+            def preview(wb, start):
+                h = cls.__new__(cls)
+                query = gui.urllib.parse.urlencode(dict(path=str(clip), frame=2, wb=wb, start_frame=start))
+                h.path = "/api/preview?" + query
+                h.headers = {}
+                images = []
+                h._send_bytes = lambda code, data, mime: images.append(data)
+                h._send_json = lambda code, data: self.fail(str(data))
+                h.do_GET()
+                return images[0]
+
+            with patch.object(gui.subprocess, "run", side_effect=convert) as run:
+                camera = preview("camera", 0)
+                auto = preview("auto", 0)
+                self.assertNotEqual(camera, auto)
+                self.assertNotEqual(auto, preview("auto", 1))
+                self.assertEqual(camera, preview("camera", 0))
+                self.assertEqual(run.call_count, 3)
+
     def test_locales_have_matching_placeholders(self):
         catalog = json.loads(gui.LOCALES.read_text(encoding="utf8"))
         self.assertEqual(set(catalog), set(gui.LANGS))

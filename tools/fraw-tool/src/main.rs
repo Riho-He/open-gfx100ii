@@ -4,7 +4,7 @@
 //!   - `inspect <clip.frw...>`            (auto-detects `FRAW v1` or raw `RA5F` `G5/S5/R5xxxx.FRW`)
 //!   - `verify <clip.frw...>`             (strict integrity check for `FRAW v1` or raw `RA5F`)
 //!   - `recover <broken.frw> -o <clean.frw>`
-//!   - `preview <clip.frw> --frame <N> -o <out.ppm>`
+//!   - `preview <clip.frw> --frame <N> -o <out.ppm> [--wb-info MODE] [--start-frame N]`
 //!   - `export-cdng <clip.frw...> -o <out_dir> [--compression raw16|raw12|sof3] [--pdaf-repair auto|force|off]`
 //!       `[--crop-active] [--baseline-ev F] [--threads N]`
 //!   - `direct-export <ra5f.frw> -o|--out <out_dir> [--compression raw16|raw12|sof3] [--pdaf-repair auto|force|off]`
@@ -1965,7 +1965,52 @@ fn new_export_file(path: &Path) -> Result<File, String> {
         .map_err(|e| format!("cannot create {}: {e}", path.display()))
 }
 
+// Camera and auto WB depend on the first frame of the export selection,
+// not necessarily the frame being previewed. Keep one policy for both paths.
+#[derive(Clone, Copy)]
+struct ExportWb {
+    name: &'static str,
+    neutral: [u32; 3],
+}
+
+impl ExportWb {
+    fn for_frame(&self, ext: Option<&Rm6eExt>) -> [u32; 3] {
+        if self.name == "camera" {
+            ext.and_then(Rm6eExt::wb_q16).unwrap_or(self.neutral)
+        } else {
+            self.neutral
+        }
+    }
+}
+
 impl Ra5fIndex {
+    fn export_wb(&self, file: &File, start: usize, spec: WbSpec) -> Result<ExportWb, String> {
+        let (slot, ft, ext) = self.frames.get(start).ok_or("WB start frame out of range")?;
+        let (name, neutral) = match spec {
+            WbSpec::Camera => match ext.as_ref().and_then(Rm6eExt::wb_q16) {
+                Some(q) => ("camera", q),
+                None => ("daylight", GFX100II_WB_DAYLIGHT_Q16),
+            },
+            WbSpec::Preset(name, q) => (name, q),
+            WbSpec::Custom(q) => ("custom", q),
+            WbSpec::Auto => {
+                let hdr = FileHeader::for_ra5f(ft, 24000, 1001);
+                let mut rec = vec![0u8; self.rec_bytes];
+                read_exact_at(file, &mut rec, (*slot as u64) * self.rec_bytes as u64)?;
+                let payload = rec.get(ft.src_lead as usize..ft.copy_len as usize)
+                    .ok_or("invalid WB source frame range")?;
+                if (ft.stride_bytes as usize) < (ft.width_px as usize * 3).div_ceil(2)
+                    || u64::from(ft.height_rows) * u64::from(ft.stride_bytes) > payload.len() as u64
+                {
+                    return Err("invalid WB source frame geometry".into());
+                }
+                let pixels = unpack_to_le16(&hdr, payload)?;
+                ("auto", estimate_auto_wb_q16(&hdr, &pixels, [256; 4]))
+            }
+        };
+        Ok(ExportWb { name, neutral })
+    }
+
     // The index omits bad footers. Adjacent entries need not be adjacent frames.
     fn consecutive(&self, i: usize) -> bool {
         let (slot, a, _) = &self.frames[i];
@@ -2179,27 +2224,8 @@ fn cmd_direct_export(args: &[String]) -> Result<(), String> {
     }
     let baseline_ev_x100 = (baseline_ev * 100.0).round() as i32;
 
-    // Resolve White Balance: WbSpec::Camera uses live per-frame RM6E WB when available, else daylight fallback
-    let (wb_mode_name, use_per_frame_camera_wb, wb_q16) = match wb_spec {
-        WbSpec::Camera => {
-            if let Some(q) = work_frames[0].2.as_ref().and_then(|e| e.wb_q16()) {
-                ("camera", true, q)
-            } else {
-                ("daylight", false, GFX100II_WB_DAYLIGHT_Q16)
-            }
-        }
-        WbSpec::Preset(name, q) => (name, false, q),
-        WbSpec::Custom(q) => ("custom", false, q),
-        WbSpec::Auto => {
-            let (slot0, ref ft0, _) = work_frames[0];
-            let mut rec0 = vec![0u8; rec_bytes];
-            read_exact_at(&file, &mut rec0, (slot0 as u64) * (rec_bytes as u64))?;
-            let lead = ft0.src_lead as usize;
-            let payload0 = &rec0[lead..ft0.copy_len as usize];
-            let le16_0 = unpack_to_le16(&fhdr, payload0)?;
-            ("auto", false, estimate_auto_wb_q16(&fhdr, &le16_0, [256, 256, 256, 256]))
-        }
-    };
+    let wb = idx.export_wb(&file, start_frame, wb_spec)?;
+    let wb_q16 = wb.neutral;
 
     let mut bwf_wav_bytes = 0usize;
     let mut audio_pcm_bytes = 0usize;
@@ -2361,11 +2387,7 @@ fn cmd_direct_export(args: &[String]) -> Result<(), String> {
                             Some(ma) => ma.timecode_bcd_for_frame(audio_offset_frames + start_frame + rel),
                             None => 0x0100_0000,
                         };
-                        let frame_wb = if use_per_frame_camera_wb {
-                            ext_opt.as_ref().and_then(|e| e.wb_q16()).unwrap_or(wb_q16)
-                        } else {
-                            wb_q16
-                        };
+                        let frame_wb = wb.for_frame(ext_opt.as_ref());
                         let frm = FrameHeader::from_ra5f(ft, frame_wb, tc_bcd);
                         let fname = format!("{prefix_ref}_{:06}.dng", ft.frame_seq);
                         let written = write_cinemadng_file(
@@ -2428,7 +2450,7 @@ fn cmd_direct_export(args: &[String]) -> Result<(), String> {
         fhdr.default_crop_rect[3],
         fps_num,
         fps_den,
-        wb_mode_name,
+        wb.name,
         f64::from(wb_q16[0]) / 65536.0,
         f64::from(wb_q16[1]) / 65536.0,
         f64::from(wb_q16[2]) / 65536.0,
@@ -2575,11 +2597,20 @@ fn run() -> Result<(), String> {
         "preview" => {
             let input = PathBuf::from(&args[2]);
             let mut frame_idx = 0usize;
+            let mut wb_info = None;
+            let mut start = 0usize;
             let mut out_path: Option<PathBuf> = None;
             let mut i = 3;
             while i < args.len() {
                 if args[i] == "--frame" && i + 1 < args.len() {
                     frame_idx = args[i + 1].parse().map_err(|_| "bad --frame")?;
+                    i += 2;
+                } else if args[i] == "--wb-info" {
+                    wb_info = Some(parse_wb_spec(args.get(i + 1).ok_or("missing --wb-info mode")?)?);
+                    i += 2;
+                } else if args[i] == "--start-frame" {
+                    start = args.get(i + 1).ok_or("missing --start-frame")?
+                        .parse().map_err(|_| "bad --start-frame")?;
                     i += 2;
                 } else if args[i] == "-o" && i + 1 < args.len() {
                     out_path = Some(PathBuf::from(&args[i + 1]));
@@ -2595,7 +2626,14 @@ fn run() -> Result<(), String> {
                 let meta = auto_discover_meta(&input).and_then(|p| parse_ra5a_meta_file(&p).ok());
                 let rec_bytes = detect_ra5f_rec_bytes(&file, fsize, meta.as_ref().map_or(0, |m| m.frame_rec_bytes))?;
                 let idx = scan_ra5f_index(&file, fsize, rec_bytes)?;
-                let (slot, ref ft, _) = *idx.frames.get(frame_idx).ok_or("frame index out of range")?;
+                let (slot, ref ft, ref ext) = *idx.frames.get(frame_idx).ok_or("frame index out of range")?;
+                // Report the neutral separately: the PPM stays linear and unbalanced.
+                let wb_field = if let Some(spec) = wb_info {
+                    let q = idx.export_wb(&file, start, spec)?.for_frame(ext.as_ref());
+                    format!(",\"wb_neutral_q16\":{q:?}")
+                } else {
+                    String::new()
+                };
                 let mut rec_buf = vec![0u8; rec_bytes];
                 read_exact_at(&file, &mut rec_buf, (slot as u64) * (rec_bytes as u64))?;
                 let fhdr = FileHeader::for_ra5f(ft, 24000, 1001);
@@ -2604,13 +2642,20 @@ fn run() -> Result<(), String> {
                 let ppm = render_ppm16(&fhdr, &frm, &le16);
                 fs::write(&out_p, ppm).map_err(|e| format!("{e}"))?;
                 println!(
-                    "{{\"command\":\"preview\",\"format\":\"RA5F\",\"frame_seq\":{},\"output\":\"{}\"}}",
+                    "{{\"command\":\"preview\",\"format\":\"RA5F\",\"frame_seq\":{},\"output\":\"{}\"{wb_field}}}",
                     ft.frame_seq, json_escape(&out_p.display().to_string())
                 );
                 return Ok(());
             }
             let (fhdr, segs, frames, _) = scan_segments(&[input], true)?;
             let f = frames.get(frame_idx).ok_or("frame index out of range")?;
+            // FRAW v1 export reads the frame header, ignoring RA5F presets.
+            let wb_field = if wb_info.is_some() {
+                let q = f.header.wb_gains_q16.map(|v| v.max(1));
+                format!(",\"wb_neutral_q16\":{q:?}")
+            } else {
+                String::new()
+            };
             let p_off = f.hdr_off + BLOCK_ALIGN;
             let lead = frame_dma_lead_bytes(f.header.flags);
             let payload = &segs[f.seg_idx][p_off + lead..p_off + f.header.payload_bytes as usize];
@@ -2618,7 +2663,7 @@ fn run() -> Result<(), String> {
             let ppm = render_ppm16(&fhdr, &f.header, &le16);
             fs::write(&out_p, ppm).map_err(|e| format!("{e}"))?;
             println!(
-                "{{\"command\":\"preview\",\"frame_seq\":{},\"output\":\"{}\"}}",
+                "{{\"command\":\"preview\",\"frame_seq\":{},\"output\":\"{}\"{wb_field}}}",
                 f.header.frame_seq, json_escape(&out_p.display().to_string())
             );
             Ok(())
