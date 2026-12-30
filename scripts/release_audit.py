@@ -9,7 +9,8 @@ Verifies:
   2. Zero leaked absolute user paths, hardware backup references, or personal camera identifiers.
   3. Zero large embedded hex/integer blobs in source files that could indicate copied vendor tables.
   4. Zero legacy `vN_*` filenames.
-  5. Verbatim GNU GPL-3.0 `LICENSE` and required unofficial / trademark / no-warranty disclaimers.
+  5. Verbatim GNU GPL-3.0 `LICENSE`, `UPSTREAM.md`, explicit `GPL-2.0-only` SPDX header on
+     `tools/gfx100ii-sd-card.rs`, and required disclaimers in both `README.md` and `README.en.md`.
   6. Every `.py` file compiles cleanly with `py_compile`.
 """
 
@@ -65,6 +66,7 @@ BYTE_BLOB_RE = re.compile(r"(?:\\x[0-9a-fA-F]{2}){64,}")
 
 REQUIRED_FILES = (
     "LICENSE",
+    "UPSTREAM.md",
     ".gitignore",
     "README.md",
     "README.en.md",
@@ -125,19 +127,28 @@ def audit_repository(root: Path = ROOT) -> List[str]:
         if len(lic_lines) < 650:
             findings.append(f"LICENSE appears truncated ({len(lic_lines)} lines; full GPL-3.0 is ~674 lines)")
 
-    # Verify required legal/safety disclaimers in README.md
-    readme = root / "README.md"
-    if readme.is_file():
-        r_low = readme.read_text(encoding="utf-8", errors="replace").lower()
-        for token, label in (
-            ("not affiliated", "unofficial / non-affiliation disclaimer"),
-            ("trademark", "FUJIFILM trademark disclaimer"),
-            ("warranty", "no-warranty / use-at-your-own-risk disclaimer"),
-            ("ram-only", "Slot 2 RAM-only hardware safety notice"),
-            ("gpl-3.0", "GPL-3.0 license reference"),
-        ):
-            if token not in r_low:
-                findings.append(f"README.md missing required {label} (`{token}`)")
+    # Verify explicit GPL-2.0-only SPDX header on the host packager wrapper
+    wrapper = root / "tools/gfx100ii-sd-card.rs"
+    if wrapper.is_file():
+        wrapper_head = "\n".join(wrapper.read_text(encoding="utf-8", errors="replace").splitlines()[:10])
+        if "SPDX-License-Identifier: GPL-2.0-only" not in wrapper_head:
+            findings.append("tools/gfx100ii-sd-card.rs missing explicit `SPDX-License-Identifier: GPL-2.0-only` header")
+
+    # Verify required legal/safety disclaimers in both README.md and README.en.md
+    for readme_name in ("README.md", "README.en.md"):
+        readme = root / readme_name
+        if readme.is_file():
+            r_low = readme.read_text(encoding="utf-8", errors="replace").lower()
+            for token, label in (
+                ("not affiliated", "unofficial / non-affiliation disclaimer"),
+                ("trademark", "FUJIFILM trademark disclaimer"),
+                ("warranty", "no-warranty / use-at-your-own-risk disclaimer"),
+                ("ram-only", "Slot 2 RAM-only hardware safety notice"),
+                ("gpl-3.0", "GPL-3.0 license reference"),
+                ("upstream.md", "UPSTREAM.md attribution link"),
+            ):
+                if token not in r_low:
+                    findings.append(f"{readme_name} missing required {label} (`{token}`)")
 
     # Walk every file in the release tree (excluding git metadata / caches)
     for path in sorted(root.rglob("*")):

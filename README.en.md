@@ -1,6 +1,6 @@
 # open-gfx100ii
 
-[简体中文](./README.md) | **English** | [Changelog](./CHANGELOG.md) | [AI Guided Setup Prompt (CN)](./DEPLOY_PROMPT.md) | [Specs & Benchmarks](./ACHIEVEMENTS.md)
+[简体中文](./README.md) | **English** | [Changelog](./CHANGELOG.md) | [AI Guided Setup Prompt (CN)](./DEPLOY_PROMPT.md) | [Specs & Benchmarks](./ACHIEVEMENTS.md) | [Upstream & Credits](./UPSTREAM.md)
 
 **Open-source Slot 2 RAM-only video, uncompressed internal Bayer RAW, and monitoring suite for the FUJIFILM GFX100 II (v0.3.4).**
 
@@ -12,7 +12,7 @@
 
 ![open-gfx100ii Overview](./docs/assets/01-overview-en.svg)
 
-[1. Six Features Explained](#1-six-features-explained) · [2. Cold Boot & Recovery](#2-cold-boot--recovery) · [3. Build Your Slot 2 Card](#3-build-your-slot-2-card) · [4. RAW Post-Production (`fraw-tool`)](#4-raw-post-production-fraw-tool) · [5. Future Research](#5-future-research)
+[1. Six Features Explained](#1-six-features-explained) · [2. Cold Boot & Recovery](#2-cold-boot--recovery) · [3. Build Your Slot 2 Card](#3-build-your-slot-2-card) · [4. RAW Post-Production (`fraw-tool`)](#4-raw-post-production-fraw-tool) · [5. Future Research](#5-future-research) · [7. Acknowledgments & Upstream](#7-acknowledgments--upstream)
 
 ---
 
@@ -254,10 +254,24 @@ GFX_FIRMWARE_DIR=./firmware python3 -m unittest discover -s tests -v
 
 ---
 
-## 7. Legal Notice, Disclaimers & License
+## 7. Acknowledgments & Upstream
+
+`open-gfx100ii` builds on the work of the Fujifilm open-source ecosystem, compiler/analysis toolchains, and community contributors (see [`UPSTREAM.md`](./UPSTREAM.md) for the complete dependency, standard, and license inventory):
+
+- **Upstream Slot 2 Boot Tooling**: Special thanks to [**`openfugaku/openfugaku-tools`**](https://github.com/openfugaku/openfugaku-tools) (formerly [`justjake/fujimod`](https://github.com/justjake/fujimod) / [FujiMod](https://fujimod.com/), by Jake Teton-Landis `justjake` and the OpenFugaku / FujiMod / FujiHack contributors, `GPL-2.0-only`, pinned at commit [`98e18fe`](https://github.com/openfugaku/openfugaku-tools/commit/98e18fef3ba438b17f2c9bde06bc032f284059a9)) for the XP5 Slot 2 RAM-only `sd-boot-v1` recovery loader, `fujimod-recovery` crate, and `Recipe` / `RamPatches` interfaces.
+- **Open-Source Toolchains & Verification**: Thanks to [Capstone](https://github.com/capstone-engine/capstone) (`BSD-3-Clause`), [pyelftools](https://github.com/eliben/pyelftools) (`Public Domain`), [Unicorn Engine](https://github.com/unicorn-engine/unicorn) (optional, `GPL-2.0-only`), [LLVM / Clang](https://github.com/llvm/llvm-project) (`Apache-2.0 WITH LLVM-exception`), and [Rust / Cargo](https://github.com/rust-lang/rust) (`MIT OR Apache-2.0`).
+- **Community Contributors**:
+  - [**`@markerchun`**](https://github.com/markerchun) ([#2](https://github.com/Riho-He/open-gfx100ii/issues/2), [#3](https://github.com/Riho-He/open-gfx100ii/issues/3)): HDMI 4:3 & RAW requests, GFX100 II v2.51 on-camera testing, shadow banding (v0.3.1) & dark-frame hot pixel (v0.3.2) reports, original GPL-3.0 multi-frame RAW NR algorithm, measurements, and 4-language GUI translations (v0.3.3).
+  - [**`@Yuqian-Shi`**](https://github.com/Yuqian-Shi) ([#4](https://github.com/Riho-He/open-gfx100ii/pull/4), [#6](https://github.com/Riho-He/open-gfx100ii/pull/6)–[#9](https://github.com/Riho-He/open-gfx100ii/pull/9)): Non-clobbering `fraw-tool recover` safety fix, regression tests, and ongoing `fraw-tool` hardening.
+  - [**`@CarpYang`**](https://github.com/CarpYang) ([#1](https://github.com/Riho-He/open-gfx100ii/issues/1)): Reported ETERNA 55 v1.10 removal and prompted v1.20 auto-detection (v0.2.1).
+  - [**`@xpleasediex`**](https://github.com/xpleasediex) ([#5](https://github.com/Riho-He/open-gfx100ii/issues/5)): Reported packager setup friction and cross-platform / non-Apple-Silicon Clang `.rodata.str1.1` build overflow (v0.3.3 & v0.3.4).
+
+---
+
+## 8. Legal Notice, Disclaimers & License
 
 - **Unofficial Community Project**: Independent, non-commercial open-source research project. **Not affiliated** with, endorsed by, authorized by, or sponsored by FUJIFILM Corporation.
-- **Trademarks**: "FUJIFILM", "GFX", "GFX100 II", "GFX ETERNA", and "Premista" are registered trademarks or **trademark** property of FUJIFILM Corporation and/or its affiliates. "Apple" and "ProRes" are trademarks of Apple Inc.
+- **Trademarks**: "FUJIFILM", "GFX", "GFX100 II", "GFX ETERNA", and "Premista" are registered trademarks or **trademark** property of FUJIFILM Corporation and/or its affiliates. "Apple" and "ProRes" are trademarks of Apple Inc. "Adobe", "DNG", and "CinemaDNG" are trademarks of Adobe Inc. "Blackmagic Design" and "DaVinci Resolve" are trademarks of Blackmagic Design Pty. Ltd. "Sony" is a trademark of Sony Group Corporation. "Atomos" and "Ninja" are trademarks of Atomos Limited. "CFexpress" is a trademark of the CompactFlash Association. All trademarks are referenced solely for technical interoperability.
 - **No Copyrighted Firmware**: Zero vendor binaries or firmware dumps are distributed here; users supply their own official `.DAT` updaters locally.
 - **No Warranty**: Provided **"AS IS"**, **without warranty of any kind**. Even with **RAM-only** Slot 2 boot, modifying camera runtime behavior carries risk — verify thoroughly before critical shoots.
-- **License**: **GNU General Public License v3.0 (GPL-3.0)** — see [`LICENSE`](./LICENSE). Independent upstream tools such as [`openfugaku-tools`](https://github.com/openfugaku/openfugaku-tools) (GPL-2.0-only) remain under their own licenses.
+- **License**: **GNU General Public License v3.0 (GPL-3.0)** — see [`LICENSE`](./LICENSE). To remain license-compatible with upstream [`openfugaku-tools`](https://github.com/openfugaku/openfugaku-tools) (`GPL-2.0-only`), the standalone host wrapper [`tools/gfx100ii-sd-card.rs`](./tools/gfx100ii-sd-card.rs) is explicitly licensed **`GPL-2.0-only`** and invoked strictly out-of-process as an external CLI. Full license boundaries and third-party notices are documented in [`UPSTREAM.md`](./UPSTREAM.md).

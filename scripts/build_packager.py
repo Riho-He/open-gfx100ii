@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Build the host-side Slot 2 packager in a private, pinned upstream checkout."""
+"""Build the host-side Slot 2 packager (`GPL-2.0-only`) in a private, pinned checkout of
+`openfugaku/openfugaku-tools` (`fujimod-recovery`, formerly `justjake/fujimod`)."""
 
 from __future__ import annotations
 

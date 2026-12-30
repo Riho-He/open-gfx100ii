@@ -2,7 +2,9 @@
 name = "fraw-tool"
 version = "0.1.0"
 edition = "2021"
-description = "Zero-dependency macOS native CLI converter & recovery tool for GFX100 II FRAW v1 Bayer RAW containers"
+license = "GPL-3.0"
+repository = "https://github.com/Riho-He/open-gfx100ii"
+description = "Zero-dependency cross-platform CLI converter, denoiser & recovery tool for GFX100 II RA5F / FRAW v1 Bayer RAW containers (CinemaDNG raw16/raw12/SOF3 + BWF WAV)"
 
 [profile.release]
 opt-level = 3
