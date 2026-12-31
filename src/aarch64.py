@@ -80,14 +80,34 @@ def enc_add_x_reg(rd: int, rn: int, rm: int) -> int:
     return 0x8B000000 | (rm << 16) | (rn << 5) | rd
 
 
+def enc_add_x_imm(rd: int, rn: int, imm12: int) -> int:
+    assert 0 <= rd <= 31 and 0 <= rn <= 31 and 0 <= imm12 <= 0xFFF
+    return 0x91000000 | (imm12 << 10) | ((rn & 31) << 5) | (rd & 31)
+
+
+def enc_add_w_imm(rd: int, rn: int, imm12: int) -> int:
+    assert 0 <= rd <= 31 and 0 <= rn <= 31 and 0 <= imm12 <= 0xFFF
+    return 0x11000000 | (imm12 << 10) | ((rn & 31) << 5) | (rd & 31)
+
+
 def enc_sub_w_imm(rd: int, rn: int, imm12: int) -> int:
     assert 0 <= rd <= 31 and 0 <= rn <= 31 and 0 <= imm12 <= 0xFFF
     return 0x51000000 | (imm12 << 10) | ((rn & 31) << 5) | (rd & 31)
 
 
+def enc_subs_w_imm(rd: int, rn: int, imm12: int) -> int:
+    assert 0 <= rd <= 31 and 0 <= rn <= 31 and 0 <= imm12 <= 0xFFF
+    return 0x71000000 | (imm12 << 10) | ((rn & 31) << 5) | (rd & 31)
+
+
 def enc_sub_w_imm_lsl12(rd: int, rn: int, imm12: int) -> int:
     assert 0 <= rd <= 31 and 0 <= rn <= 31 and 0 <= imm12 <= 0xFFF
     return 0x51400000 | (imm12 << 10) | ((rn & 31) << 5) | (rd & 31)
+
+
+def enc_movk_w_lsl16(rd: int, imm16: int) -> int:
+    assert 0 <= rd <= 30 and 0 <= imm16 <= 0xFFFF
+    return 0x72A00000 | (imm16 << 5) | rd
 
 
 def enc_ccmp_w_imm(rn: int, imm5: int, nzcv: int, cond: int) -> int:
@@ -105,6 +125,11 @@ def enc_ldr_w_uimm(rt: int, rn: int, offset: int) -> int:
     return 0xB9400000 | ((offset >> 2) << 10) | (rn << 5) | rt
 
 
+def enc_ldr_x_uimm(rt: int, rn: int, offset: int) -> int:
+    assert 0 <= rt <= 31 and 0 <= rn <= 31 and offset % 8 == 0 and 0 <= offset < 0x8000
+    return 0xF9400000 | ((offset >> 3) << 10) | (rn << 5) | rt
+
+
 def enc_b(pc: int, target: int) -> int:
     delta = target - pc
     if delta % 4 != 0 or not (-(1 << 27) <= delta < (1 << 27)):
@@ -119,10 +144,27 @@ def enc_bl(pc: int, target: int) -> int:
     return 0x94000000 | ((delta >> 2) & 0x03FFFFFF)
 
 
+def enc_br(rn: int) -> int:
+    assert 0 <= rn <= 30
+    return 0xD61F0000 | (rn << 5)
+
+
 def enc_bcond(pc: int, target: int, cond: int) -> int:
     delta = target - pc
     assert delta % 4 == 0 and -(1 << 20) <= delta < (1 << 20) and 0 <= cond <= 15, (hex(pc), hex(target))
     return 0x54000000 | (((delta >> 2) & 0x7FFFF) << 5) | cond
+
+
+def enc_cbz_w(rt: int, pc: int, target: int) -> int:
+    delta = target - pc
+    assert 0 <= rt <= 30 and delta % 4 == 0 and -(1 << 20) <= delta < (1 << 20), (hex(pc), hex(target))
+    return 0x34000000 | (((delta >> 2) & 0x7FFFF) << 5) | rt
+
+
+def enc_cbnz_w(rt: int, pc: int, target: int) -> int:
+    delta = target - pc
+    assert 0 <= rt <= 30 and delta % 4 == 0 and -(1 << 20) <= delta < (1 << 20), (hex(pc), hex(target))
+    return 0x35000000 | (((delta >> 2) & 0x7FFFF) << 5) | rt
 
 
 def enc_cmp_w_imm(rn: int, imm12: int) -> int:
@@ -131,7 +173,7 @@ def enc_cmp_w_imm(rn: int, imm12: int) -> int:
 
 
 def enc_csel_w(rd: int, rn: int, rm: int, cond: int) -> int:
-    assert 0 <= rd <= 30 and 0 <= rn <= 30 and 0 <= rm <= 30 and 0 <= cond <= 15
+    assert 0 <= rd <= 30 and 0 <= rn <= 31 and 0 <= rm <= 31 and 0 <= cond <= 15
     return 0x1A800000 | (rm << 16) | (cond << 12) | (rn << 5) | rd
 
 
@@ -157,6 +199,113 @@ def enc_ubfiz_x(rd: int, rn: int, lsb: int, width: int) -> int:
     immr = (64 - lsb) & 63
     imms = width - 1
     return 0xD3400000 | (immr << 16) | (imms << 10) | (rn << 5) | rd
+
+
+def enc_ubfx_w(rd: int, rn: int, lsb: int, width: int) -> int:
+    assert 0 <= rd <= 30 and 0 <= rn <= 30 and 0 <= lsb <= 31 and 1 <= width <= 32 - lsb
+    return 0x53000000 | (lsb << 16) | ((lsb + width - 1) << 10) | (rn << 5) | rd
+
+
+def enc_ldrb_w_reg(rt: int, rn: int, rm: int) -> int:
+    assert 0 <= rt <= 30 and 0 <= rn <= 31 and 0 <= rm <= 30
+    return 0x38606800 | (rm << 16) | (rn << 5) | rt
+
+
+def enc_ldrh_w_post(rt: int, rn: int, imm9: int) -> int:
+    assert 0 <= rt <= 30 and 0 <= rn <= 31 and -256 <= imm9 <= 255
+    return 0x78400400 | ((imm9 & 0x1FF) << 12) | (rn << 5) | rt
+
+
+def enc_str_x_post(rt: int, rn: int, imm9: int) -> int:
+    assert 0 <= rt <= 31 and 0 <= rn <= 31 and -256 <= imm9 <= 255
+    return 0xF8000400 | ((imm9 & 0x1FF) << 12) | (rn << 5) | rt
+
+
+def enc_str_x_uimm(rt: int, rn: int, offset: int) -> int:
+    assert 0 <= rt <= 31 and 0 <= rn <= 31 and offset % 8 == 0 and 0 <= offset < 0x8000
+    return 0xF9000000 | ((offset >> 3) << 10) | (rn << 5) | rt
+
+
+def enc_strb_w_uimm(rt: int, rn: int, offset: int) -> int:
+    assert 0 <= rt <= 31 and 0 <= rn <= 31 and 0 <= offset < 0x1000
+    return 0x39000000 | (offset << 10) | (rn << 5) | rt
+
+
+def enc_add_x_imm_lsl12(rd: int, rn: int, imm12: int) -> int:
+    assert 0 <= rd <= 31 and 0 <= rn <= 31 and 0 <= imm12 <= 0xFFF
+    return 0x91400000 | (imm12 << 10) | ((rn & 31) << 5) | (rd & 31)
+
+
+def enc_sub_x_imm(rd: int, rn: int, imm12: int) -> int:
+    assert 0 <= rd <= 31 and 0 <= rn <= 31 and 0 <= imm12 <= 0xFFF
+    return 0xD1000000 | (imm12 << 10) | ((rn & 31) << 5) | (rd & 31)
+
+
+def enc_movk_x(rd: int, imm16: int, shift: int) -> int:
+    assert 0 <= rd <= 30 and 0 <= imm16 <= 0xFFFF and shift in (0, 16, 32, 48)
+    return 0xF2800000 | ((shift // 16) << 21) | (imm16 << 5) | rd
+
+
+def enc_cmp_x_reg(rn: int, rm: int) -> int:
+    assert 0 <= rn <= 30 and 0 <= rm <= 30
+    return 0xEB00001F | (rm << 16) | (rn << 5)
+
+
+def enc_cbz_x(rt: int, pc: int, target: int) -> int:
+    delta = target - pc
+    assert 0 <= rt <= 30 and delta % 4 == 0 and -(1 << 20) <= delta < (1 << 20), (hex(pc), hex(target))
+    return 0xB4000000 | (((delta >> 2) & 0x7FFFF) << 5) | rt
+
+
+def enc_cbnz_x(rt: int, pc: int, target: int) -> int:
+    delta = target - pc
+    assert 0 <= rt <= 30 and delta % 4 == 0 and -(1 << 20) <= delta < (1 << 20), (hex(pc), hex(target))
+    return 0xB5000000 | (((delta >> 2) & 0x7FFFF) << 5) | rt
+
+
+def enc_cmp_w_reg(rn: int, rm: int) -> int:
+    assert 0 <= rn <= 30 and 0 <= rm <= 30
+    return 0x6B00001F | (rm << 16) | (rn << 5)
+
+
+def enc_tbnz(rt: int, bit: int, pc: int, target: int) -> int:
+    delta = target - pc
+    assert 0 <= rt <= 30 and 0 <= bit <= 63 and delta % 4 == 0 and -(1 << 15) <= delta < (1 << 15), (hex(pc), hex(target))
+    b5 = (bit >> 5) & 1
+    b40 = bit & 0x1F
+    return (b5 << 31) | 0x37000000 | (b40 << 19) | (((delta >> 2) & 0x3FFF) << 5) | rt
+
+
+def enc_stp_x_pre(rt1: int, rt2: int, rn: int, offset: int) -> int:
+    assert 0 <= rt1 <= 30 and 0 <= rt2 <= 30 and 0 <= rn <= 31 and offset % 8 == 0
+    imm7 = offset // 8
+    assert -64 <= imm7 <= 63
+    return 0xA9800000 | ((imm7 & 0x7F) << 15) | (rt2 << 10) | (rn << 5) | rt1
+
+
+def enc_ldp_x_post(rt1: int, rt2: int, rn: int, offset: int) -> int:
+    assert 0 <= rt1 <= 30 and 0 <= rt2 <= 30 and 0 <= rn <= 31 and offset % 8 == 0
+    imm7 = offset // 8
+    assert -64 <= imm7 <= 63
+    return 0xA8C00000 | ((imm7 & 0x7F) << 15) | (rt2 << 10) | (rn << 5) | rt1
+
+
+def enc_stp_x_off(rt1: int, rt2: int, rn: int, offset: int) -> int:
+    assert 0 <= rt1 <= 30 and 0 <= rt2 <= 30 and 0 <= rn <= 31 and offset % 8 == 0
+    imm7 = offset // 8
+    assert -64 <= imm7 <= 63
+    return 0xA9000000 | ((imm7 & 0x7F) << 15) | (rt2 << 10) | (rn << 5) | rt1
+
+
+def enc_ldp_x_off(rt1: int, rt2: int, rn: int, offset: int) -> int:
+    assert 0 <= rt1 <= 30 and 0 <= rt2 <= 30 and 0 <= rn <= 31 and offset % 8 == 0
+    imm7 = offset // 8
+    assert -64 <= imm7 <= 63
+    return 0xA9400000 | ((imm7 & 0x7F) << 15) | (rt2 << 10) | (rn << 5) | rt1
+
+
+def enc_ret() -> int:
+    return 0xD65F03C0
 
 
 def decode_b_target(pc: int, word: int) -> Optional[int]:

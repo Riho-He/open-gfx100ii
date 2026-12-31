@@ -55,8 +55,19 @@ from src.customizer.engine import (  # noqa: E402
 from src.customizer.server import run_ui_server  # noqa: E402
 from src.fast_waveform.builder import build_fast_waveform  # noqa: E402
 from src.firmware_dat import FirmwareImage, load_firmware_image  # noqa: E402
+from src.flog2c_cinema import (  # noqa: E402
+    SUPPORTED_SHARPNESS_MODES,
+    build_flog2c_cinema,
+    build_flog2c_cinema_sec5_patches,
+)
 from src.hdmi_monitor.builder import build_hdmi_standalone_words  # noqa: E402
+from src.lut_3d import (  # noqa: E402
+    build_lut_3d,
+    build_lut_3d_sec5_patches,
+    convert_cube_to_xp5_lut,
+)
 from src.opengate_24p import build_opengate_24p  # noqa: E402
+from src.opengate_48p import SUPPORTED_OG48_FPS_MODES, build_opengate_48p  # noqa: E402
 from src.oversampled_4k import build_oversampled_4k  # noqa: E402
 from src.raw_a.builder import build_raw_a_standalone  # noqa: E402
 from src.shutter_180.builder import build_shutter_180  # noqa: E402
@@ -72,6 +83,7 @@ TARGETS = (
     "r3",
     DEFAULT_TARGET,
 )
+EXPERIMENTAL_TARGETS = ("opengate-48p", "flog2c-cinema", "lut-3d")
 DEFAULT_RECIPE_V250 = ROOT / "recipes" / "gfx100ii_v250_slot2.json"
 
 
@@ -102,6 +114,15 @@ def _checked_packager(value: Optional[str]) -> Path:
 def run_build(args: argparse.Namespace) -> dict:
     if not __debug__:
         raise RuntimeError("Build checks require Python without -O or PYTHONOPTIMIZE")
+
+    if getattr(args, "convert_cube", None):
+        in_cube, out_lut = args.convert_cube
+        info = convert_cube_to_xp5_lut(in_cube, out_lut)
+        print(
+            f"[PASS] Converted {info['input']} ({info['input_size']}^3) -> "
+            f"{info['output']} ({info['output_bytes']} B XP5 8-bank 17^3 hardware LUT)"
+        )
+        return info
 
     if args.list:
         out = {"modules": list(MODULE_CATALOG), "presets": list(PRESETS)}
@@ -224,10 +245,17 @@ def run_build(args: argparse.Namespace) -> dict:
 
     # Preset target mode (`--target ...`)
     target = args.target
-    if target not in (*TARGETS, "all"):
+    if target not in (*TARGETS, *EXPERIMENTAL_TARGETS, "all"):
         raise ValueError(f"Unsupported build target: {target}")
     targets = TARGETS if target == "all" else (target,)
-    needs_eterna = any(t in ("opengate-24p", "r3", "full") for t in targets)
+    cinema_sharp = getattr(args, "cinema_sharpness", "eterna")
+    cinema_matrix = bool(getattr(args, "cinema_matrix", False))
+    with_flog2c_cinema = bool(getattr(args, "flog2c_cinema", False))
+    flog2c_needs_eterna = (cinema_sharp == "eterna") or cinema_matrix
+    needs_eterna = any(
+        t in ("opengate-24p", "opengate-48p", "r3", "full") or (t == "flog2c-cinema" and flog2c_needs_eterna)
+        for t in targets
+    )
 
     print(f"[build] Loading official GFX100 II v{fw_ver} firmware (.DAT)...")
     gfx = load_firmware_image(fw_key, explicit_path=gfx_dat, firmware_dir=fw_dir, cache_dir=cache_dir)
@@ -235,7 +263,7 @@ def run_build(args: argparse.Namespace) -> dict:
 
     et = None
     if needs_eterna:
-        print("[build] Loading official GFX ETERNA 55 firmware (.DAT) for Open Gate tables...")
+        print("[build] Loading official GFX ETERNA 55 firmware (.DAT) for Open Gate / Cinema tables...")
         et = load_firmware_image("eterna55", explicit_path=eterna_dat, firmware_dir=fw_dir, cache_dir=cache_dir)
         print(f"  OK: {et.dat_path.name} (ETERNA 55 v{et.spec.version}, SHA-256 verified)")
 
@@ -301,6 +329,72 @@ def run_build(args: argparse.Namespace) -> dict:
             print(
                 f"[PASS] {path.name}: {len(words)} words "
                 f"({meta['sec5_writes']} sec5, {meta['sec6_writes']} sec6), sha256={digest[:16]}..."
+            )
+
+        elif item == "opengate-48p":
+            assert et is not None
+            fps_mode = getattr(args, "og48_fps", "48.00")
+            with_lut_3d = bool(getattr(args, "lut_3d", False))
+            lut_trigger = getattr(args, "lut_trigger", "flog2c")
+            extra_sec5: Dict[int, tuple] = {}
+            cinema_meta = None
+            lut_meta = None
+            if with_flog2c_cinema:
+                c_patches, cinema_meta = build_flog2c_cinema_sec5_patches(
+                    gfx, sharpness=cinema_sharp, cinema_matrix=cinema_matrix, et=et
+                )
+                extra_sec5.update(c_patches)
+            if with_lut_3d:
+                l_patches, lut_meta = build_lut_3d_sec5_patches(gfx, trigger=lut_trigger)
+                overlap = set(extra_sec5) & set(l_patches)
+                assert not overlap, f"Section 5 patch conflict between flog2c-cinema and lut-3d: {overlap}"
+                extra_sec5.update(l_patches)
+            words, _sec5, meta = build_opengate_48p(
+                gfx, et, version=fw_ver, fps_mode=fps_mode, extra_sec5_patches=extra_sec5 or None
+            )
+            if cinema_meta is not None:
+                meta["flog2c_cinema"] = cinema_meta
+            if lut_meta is not None:
+                meta["lut_3d"] = lut_meta
+            suffix = "_4795" if fps_mode == "47.95" else ""
+            if with_flog2c_cinema:
+                suffix += f"_cinema_{cinema_sharp}" + ("_mtx" if cinema_matrix else "")
+            if with_lut_3d:
+                suffix += "_lut3d_" + lut_trigger.replace(":", "_")
+            path = out_dir / f"opengate_48p{suffix}_{tag}.ram_patches.json"
+            digest = _write_manifest(path, words)
+            manifests[item] = {"path": str(path), "sha256": digest, **meta}
+            print(
+                f"[PASS] {path.name}: {len(words)} words "
+                f"({meta['fps_mode']}P, {meta['sec5_writes']} sec5, {meta['sec6_writes']} sec6, "
+                f"cave_free={meta['cave_free_bytes']} B), sha256={digest[:16]}..."
+            )
+
+        elif item == "flog2c-cinema":
+            words, _sec5, meta = build_flog2c_cinema(
+                gfx, version=fw_ver, sharpness=cinema_sharp, cinema_matrix=cinema_matrix, et=et
+            )
+            suffix = f"_{cinema_sharp}" + ("_mtx" if cinema_matrix else "")
+            path = out_dir / f"flog2c_cinema{suffix}_{tag}.ram_patches.json"
+            digest = _write_manifest(path, words)
+            manifests[item] = {"path": str(path), "sha256": digest, **meta}
+            print(
+                f"[PASS] {path.name}: {len(words)} words "
+                f"(sharpness={meta['sharpness_mode']}, matrix={meta['cinema_matrix']}, "
+                f"{meta['sec5_writes']} sec5, cave_free={meta['cave_free_bytes']} B), sha256={digest[:16]}..."
+            )
+
+        elif item == "lut-3d":
+            lut_trigger = getattr(args, "lut_trigger", "flog2c")
+            words, _sec5, meta = build_lut_3d(gfx, version=fw_ver, trigger=lut_trigger)
+            trig_slug = lut_trigger.strip().lower().replace(":", "_")
+            path = out_dir / f"lut_3d_{trig_slug}_{tag}.ram_patches.json"
+            digest = _write_manifest(path, words)
+            manifests[item] = {"path": str(path), "sha256": digest, **meta}
+            print(
+                f"[PASS] {path.name}: {len(words)} words "
+                f"(trigger={meta['trigger']}, cave_a={meta['cave_a_used_bytes']} B, "
+                f"{meta['sec5_writes']} sec5, cave_free={meta['cave_free_bytes']} B), sha256={digest[:16]}..."
             )
 
         elif item == "r3":
@@ -377,9 +471,49 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--target",
-        choices=(*TARGETS, "all"),
+        choices=(*TARGETS, *EXPERIMENTAL_TARGETS, "all"),
         default=DEFAULT_TARGET,
-        help="Default: full (6-in-1). Also supports r3 (4-in-1), individual modules, or all.",
+        help="Default: full (6-in-1). Also supports r3 (4-in-1), individual modules, opengate-48p, flog2c-cinema, lut-3d, or all.",
+    )
+    p.add_argument(
+        "--og48-fps",
+        choices=SUPPORTED_OG48_FPS_MODES,
+        default="48.00",
+        help="High-framerate mode for `--target opengate-48p`: 48.00 (default, true 48.000 fps) or 47.95 (48000/1001 fps).",
+    )
+    p.add_argument(
+        "--flog2c-cinema",
+        action="store_true",
+        help="Compose `flog2c-cinema` ISP tuning onto `--target opengate-48p` in a single Slot 2 boot.",
+    )
+    p.add_argument(
+        "--cinema-sharpness",
+        choices=SUPPORTED_SHARPNESS_MODES,
+        default="eterna",
+        help="F-Log/2/2C base sharpness mode for `flog2c-cinema`: eterna (default, ETERNA 55 [5..0]), half (stock>>1), or zero (0).",
+    )
+    p.add_argument(
+        "--cinema-matrix",
+        action="store_true",
+        help="Experimental: also override F-Log2 C 3x3 color matrix (idx 22) with ETERNA 55's matrix (verify on ColorChecker).",
+    )
+    p.add_argument(
+        "--lut-3d",
+        action="store_true",
+        help="Compose Track 1A bake-in hardware 17^3 3D LUT (`lut-3d`) onto `--target opengate-48p`.",
+    )
+    p.add_argument(
+        "--lut-trigger",
+        type=str,
+        default="flog2c",
+        help="Activation mode for `lut-3d`: flog2c (default), flog2, all, or fsim:<id>.",
+    )
+    p.add_argument(
+        "--convert-cube",
+        nargs=2,
+        metavar=("IN_CUBE", "OUT_LUT"),
+        default=None,
+        help="Convert a 17^3/33^3/65^3 Adobe `.cube` file into a 46,656 B XP5 8-bank `CUSTOM.LUT` and exit.",
     )
     p.add_argument(
         "--features",
