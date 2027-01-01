@@ -8,6 +8,7 @@ import json
 import os
 import shlex
 import socketserver
+import tempfile
 import threading
 import urllib.parse
 from pathlib import Path
@@ -174,8 +175,29 @@ def create_ui_handler(
                         tag = "v" + fw.replace(".", "")
                         slug = "_".join(budget["live_selected"])
                         stem = f"gfx100ii_custom_{slug}_{tag}"
-                        manifest_path = work_out / f"{stem}.ram_patches.json"
-                        manifest_bytes = (json.dumps({"words": composed["words"]}, indent=2) + "\n").encode("utf-8")
+                        build_dir = work_out
+                        if composed.get("payload_blobs"):
+                            # Keep the payload, manifest and pair together. Repeat
+                            # builds must leave previous files and download URLs valid.
+                            build_dir = Path(tempfile.mkdtemp(prefix="menu-", dir=work_out))
+                            stem = f"{stem}_{build_dir.name}"
+                        manifest_path = build_dir / f"{stem}.ram_patches.json"
+                        manifest_doc: Dict[str, Any] = {"words": composed["words"]}
+                        if composed.get("payload_blobs"):
+                            p_entries: List[Dict[str, Any]] = []
+                            for idx, p in enumerate(composed["payload_blobs"]):
+                                bin_name = p.get("filename") or f"{stem}_payload{idx}.bin"
+                                (build_dir / bin_name).write_bytes(p["bytes"])
+                                p_entries.append(
+                                    {
+                                        "address": int(p["address"]),
+                                        "file": bin_name,
+                                        "sha256": p["sha256"],
+                                        "replaces": p["replaces"],
+                                    }
+                                )
+                            manifest_doc["payloads"] = p_entries
+                        manifest_bytes = (json.dumps(manifest_doc, indent=2) + "\n").encode("utf-8")
                         manifest_path.write_bytes(manifest_bytes)
                         manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
                         downloads[manifest_path.name] = manifest_path
@@ -194,7 +216,7 @@ def create_ui_handler(
                         }
 
                         if packager_path is not None and packager_path.is_file():
-                            sd_dir = work_out / f"sd-card-{stem}"
+                            sd_dir = build_dir / f"sd-card-{stem}"
                             zip_name = f"{stem}_slot2.zip"
                             recipe_bytes = derive_slot2_recipe(recipe_file, gfx, fw)
                             sd_rec = package_slot2_sd_card(
@@ -206,7 +228,7 @@ def create_ui_handler(
                                 zip_name=zip_name,
                                 recipe_bytes=recipe_bytes,
                             )
-                            zip_path = work_out / zip_name
+                            zip_path = build_dir / zip_name
                             downloads[zip_name] = zip_path
                             file_shas = {f["file"]: f["sha256"] for f in sd_rec["files"]}
                             receipt["sd_packaged"] = True

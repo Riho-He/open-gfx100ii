@@ -1,5 +1,45 @@
 # 更新日志 · Changelog
 
+## v0.4.0 — Plan B 原生机内菜单、GFX100RF 静态数码裁切与全局 UI 提速 / Plan B Native Menu, GFX100RF Digital Crop & Global UI Turbo
+
+| 简体中文 | English |
+| --- | --- |
+| **需要重新制卡吗？** 是。本次新增 **Plan B 原生机内菜单（`native-menu`）**、**GFX100RF 静态数码裁切（`rf-crop`）** 与 **全局 UI 响应提速（`ui-turbo`）**，可与原有六合一零冲突融合为 **九合一全能日常套装**，也支持独立构建 `ui-turbo` 或继续构建不改原厂菜单的经典六合一 / R3。请按机身版本（`2.50` 或 `2.51`）重新构建并成对替换 `ffboot.bin` 和 `marble_init.bin`（100% Slot 2 纯内存，零 NOR / NVRAM / EEPROM 写入）。 | **Need to rebuild your boot card?** Yes. This release introduces **Plan B Native Menu (`native-menu`)**, **GFX100RF 4-Mode Digital Stills Crop (`rf-crop`)**, and **Global UI Responsiveness Boost (`ui-turbo`)**, composing cleanly with the classic 6-in-1 suite into a **9-in-1 Flagship Daily Suite** (or standalone `ui-turbo` / classic 6-in-1 / R3). Rebuild for your exact body firmware (`2.50` or `2.51`) and replace `ffboot.bin` + `marble_init.bin` as a pair (strictly Slot 2 RAM-only; zero NOR / NVRAM / EEPROM writes). |
+| **Plan B 原生机内菜单与纯内存开关（`native-menu` · v2.50 实机通过）**　在 `动画设置` 注入原生滑入抽屉开关：**`INTERNAL RAW (RAW-A)`**（`ON / OFF`，单张 SD 卡随时切换纯 ProRes 与 RAW 内录）、**`180 DEG SHUTTER`**（`ON / OFF`）、**`F-LOG2 SHARPNESS`**（`OFF / ETERNA / HALF / ZERO`，默认引入 GFX ETERNA 55 更柔和的电影基础锐度曲线 `[5..0]`）；同时在 `MOVIE FORMAT: GF → 动画模式` 新增独立 **`4:3 OPEN GATE`**（带自定义 `OG 4:3` 菜单、Q 菜单、HUD、卡槽角标与肩屏矢量/位图图标，完整保留原厂 `35mm 4.8K 3:2` 与两档原生回放）。所有字符串与图标存放于 `[0x00DB1000, 0x00F00000)` 空洞，免疫运行期语言包切换。 | **Plan B Native Menu & In-Camera Switches (`native-menu`, camera-verified on v2.50).** Adds native Fujifilm slide-over drawers inside `MOVIE SETTING` for **`INTERNAL RAW (RAW-A)`** (`ON / OFF` — no more two-card swapping between ProRes and RAW), **`180 DEG SHUTTER`** (`ON / OFF`), and **`F-LOG2 SHARPNESS`** (`OFF / ETERNA / HALF / ZERO`, defaulting to GFX ETERNA 55's softer `[5..0]` cinema curve). Adds an independent **`4:3 OPEN GATE`** mode under `MOVIE FORMAT: GF → MOVIE MODE` with custom FFVG menu/Q-menu/HUD/slot/Sub-LCD icons while preserving stock `35mm 4.8K 3:2` and both playback paths. All strings and icons live in `[0x00DB1000, 0x00F00000)`, immune to runtime language reloads. |
+| **GFX100RF 四档静态数码裁切（`rf-crop` · v2.50 实机通过）**　在 `拍摄设置 (SHOOTING SETTING)` 第 3 页末尾第 18 项新增 **`数码裁切 (DIGITAL CROP)`**（`关闭 / 1.3x / 1.8x / 2.3x`，冷启动自动归零关闭）。支持全部 7 种原生画幅（`4:3 / 3:2 / 16:9 / 1:1 / 65:24 / 5:4 / 7:6`），底部栏严格单行动态显示精确像素与百万像素（如 `4:3 9056x6792 (61.5MP)`、`6448x4840 (31.2MP)`、`5120x3840 (19.7MP)`，杜绝 36 px 原厂底栏纵向裁切）。LCD 与 EVF 实时渲染 `58%` 暗遮罩 + 裁切框线，无损中心裁切输出 JPEG（`RAW+JPEG` 保留完整原厂 `.RAF`），并在视频/`35mm`/非 `L` 尺寸/纯 RAW/HEIF/TIFF/包围/像素位移/多重曝光下自动变灰清除遮罩并单行提示原因。 | **GFX100RF 4-Mode Digital Stills Crop (`rf-crop`, camera-verified on v2.50).** Adds **`DIGITAL CROP`** (`OFF / 1.3x / 1.8x / 2.3x`, cold-boot reset to `OFF`) at `SHOOTING SETTING` Page 3 Row 18. Supports all 7 native stills aspect ratios (`4:3 / 3:2 / 16:9 / 1:1 / 65:24 / 5:4 / 7:6`) with a strict single-line dynamic resolution footer (e.g., `4:3 9056x6792 (61.5MP)`, `6448x4840 (31.2MP)`, `5120x3840 (19.7MP)`) fitting cleanly inside the stock 36 px footer bar with zero vertical clipping. Renders live `58%` darkened masks + frame lines in LCD & EVF, writes lossless center-cropped JPEGs (keeping full uncropped `.RAF` in `RAW+JPEG`), and auto-greys with a concise 1-line reason whenever preconditions (Still P/S/A/M, Size L, JPEG/RAW+JPEG, 35mm OFF) are unmet. |
+| **全局 UI 响应提速（`ui-turbo` · v2.50 实机通过）**　在独立空洞 `[0x00EF8000, 0x00F00000)`（约 `21 KiB`）部署四层全局提速，与 Plan B / RF Crop / 六合一 / R3 保持 **`> 1 MiB` 零冲突间隙**且支持独立构建：① Section 6 动画压缩至 `64 ms` 极速滑入 + OK 闪烁/冻结/淡出 1 帧瞬切（另提供 `--ui-turbo-mode instant` 0 额外帧瞬切）；② 实体按键与机身主 8 向摇杆扫描提频至 `12 ms`（83 Hz，保持 `deb=2` 防双击，**sub-MCU 自动 2 分频保持 `24 ms` 防总线过载**），菜单/回放连发钳位至 `200 ms / 60 ms`，前后拨轮保持原厂 `2 ms` (500 Hz)；③ RTOS 提权 `TSK_UILIB 9→7`、`TSK_VGLI 7→6`（防反转且严守 Core 0），等待轮询 `dly_tsk(3→1 ms)`；④ EVF↔LCD OSD 静音压至 `300 ms`、眼感应闲时 `50 ms`、禁用提示 `180 ms`、触控长按 `500 ms` / 释放 `48 ms` / 连发上限 `60 ms`。默认采用零撕裂双 VSYNC（另提供 `--ui-turbo-60fps` 实验开关），跨平台 Clang 临时文件编译兼容 macOS / Linux / Windows。 | **Global UI Responsiveness Boost (`ui-turbo`, camera-verified on v2.50).** Deployed in its own `[0x00EF8000, 0x00F00000)` cavity (~21 KiB, `> 1 MiB` away from Plan B / RF Crop, zero conflicts standalone or fused): (1) Section 6 animations tightened to `64 ms` snappy slides with 1-frame OK/freeze/fade (optional `--ui-turbo-mode instant`); (2) physical key & main 8-way Focus Lever scan doubled to `12 ms` (83 Hz, preserving `deb=2` anti-bounce and **`/2` `24 ms` sub-MCU divider protection**), with menu/playback repeat clamped to `200 / 60 ms` and stock `2 ms` command dials untouched; (3) RTOS priorities raised (`TSK_UILIB 9→7`, `TSK_VGLI 7→6`, Core 0 affinity preserved) and `dly_tsk(3→1 ms)`; (4) EVF↔LCD OSD mute `300 ms`, eye-sensor idle `50 ms`, menu-NG `180 ms`, and touch long-press `500 ms` / release `48 ms` / repeat cap `60 ms`. Ships with tear-free dual-VSYNC default (optional `--ui-turbo-60fps` CLI flag) and cross-platform temp-file Clang assembly. |
+| **本地桌面勾选台（`--ui`）、实验性 CLI 目标与精简加固**　定制引擎与桌面勾选界面升级至 **9 项核心模块 + 7 套一键预设**（首推 `all-9in1` 九合一全能日常套装），新增 Post-Sec1 空洞占用监控条；保留 `opengate-48p` 与 `flog2c-cinema` 实验性 CLI 目标；移除实验性 3D LUT 代码与菜单项；同步保留社区合并的 `fraw-tool` 稳健性修复（PR #6–#9）与 [`UPSTREAM.md`](./UPSTREAM.md) / `tools/gfx100ii-sd-card.rs` 许可边界说明（PR #10）。 | **Desktop Customizer (`--ui`), experimental CLI targets & cleanup.** Upgrades the customizer engine and `--ui` web console to **9 live modules + 7 presets** (featuring `all-9in1` flagship daily suite) with Post-Sec1 cavity budget meters; retains experimental `opengate-48p` and `flog2c-cinema` CLI targets; removes experimental 3D LUT code and menu slots; preserves community `fraw-tool` hardening fixes (PR #6–#9) and [`UPSTREAM.md`](./UPSTREAM.md) / `GPL-2.0-only` packager wrapper provenance (PR #10). |
+
+#### 升级与重建启动卡 / Upgrade & Rebuild Your Boot Card
+
+从项目根目录按机身版本（`2.50` 或 `2.51`）重新构建，并将同一次产出的 `ffboot.bin` 和 `marble_init.bin` 成对替换至 Slot 2 FAT32 根目录（纯内存，零 NOR / NVRAM 写入）。
+
+From the project root, rebuild for your exact body firmware (`2.50` or `2.51`) and copy `ffboot.bin` + `marble_init.bin` together into the Slot 2 FAT32 root (strictly RAM-only; zero NOR / NVRAM writes).
+
+```bash
+# 如尚未构建打包器 / Build packager once if needed
+python3 scripts/build_packager.py
+
+# 方式 A：本地桌面勾选界面（推荐，可视化选装九合一 / Plan B / UI Turbo）/ Option A: Local Desktop Customizer UI
+python3 build.py --ui --port 8765 --firmware-dir firmware --out-dir build --packager build/packager/gfx100ii-sd-card
+
+# 方式 B：九合一全能日常套装（Plan B + 数码裁切 + UI 提速，v2.51 请改 2.51）/ Option B: 9-in-1 Flagship Daily Suite
+python3 build.py --target plan-b --rf-crop --ui-turbo --fw-version 2.50 --firmware-dir firmware --out-dir build --sd-card --packager build/packager/gfx100ii-sd-card --zip
+
+# 方式 C：仅全局 UI 提速（无需 ETERNA 固件）/ Option C: Standalone UI Turbo (no ETERNA firmware required)
+python3 build.py --target ui-turbo --fw-version 2.50 --firmware-dir firmware --out-dir build --sd-card --packager build/packager/gfx100ii-sd-card --zip
+```
+
+#### 验证与边界 / Verification and scope
+
+| 简体中文 | English |
+| --- | --- |
+| **实机验证（GFX100 II `v2.50`）**　九合一完整融合包（Plan B 原生菜单 + 独立 `4:3 OPEN GATE` + `INTERNAL RAW / 180° / F-Log2 锐度` 开关 + GFX100RF `1.3x/1.8x/2.3x` 数码裁切与单行动态底栏 + `ui-turbo` 双 VSYNC `64 ms` 日常版）均已通过实机测试验证。 | **On-camera verification (GFX100 II `v2.50`).** Full 9-in-1 fused build (Plan B native menu + independent `4:3 OPEN GATE` + `INTERNAL RAW / 180° / F-Log2 Sharpness` switches + GFX100RF `1.3x/1.8x/2.3x` digital crop with 1-line dynamic footer + `ui-turbo` dual-VSYNC `64 ms` daily build) verified on real GFX100 II `v2.50` hardware. |
+| **双版本离线全量门禁（`v2.50` & `v2.51`）**　`open-gfx100ii` 全套 Python + 双版本 Unicorn ARM64 E2E 回归全部通过（覆盖 Plan B 原生菜单、RF 数码裁切 LiveView 168 几何矩阵/58% 遮罩/单行底栏保护/热拍流水线、`ui-turbo` 独立与九合一融合动画/12 ms 按键与 24 ms sub-MCU 分频/连发钳位/VSYNC/触控/0 NVRAM、`opengate-48p`、`flog2c-cinema` 及全部经典模块与打包回读）；`scripts/release_audit.py` **0 findings**；`fraw-tool` Rust 测试全部通过。 | **Dual-version offline gates (`v2.50` & `v2.51`).** Full `open-gfx100ii` Python + Unicorn ARM64 E2E suites passed across both `v2.50` and `v2.51` (Plan B native menu, RF Crop LiveView 168-case geometry/58% mask/1-line footer/pipeline, `ui-turbo` standalone & 9-in-1 fused animation/12 ms key & 24 ms sub-MCU divider/repeat clamp/VSYNC/touch/0 NVRAM, `opengate-48p`, `flog2c-cinema`, plus classic 6-in-1 and `ffboot.bin` repackaging audits); `scripts/release_audit.py` reported **0 findings**; `fraw-tool` Rust suite passed. |
+| **待补测项**　`v2.51` 实机抽检（Plan B + RF Crop + UI Turbo 融合包）与 `--ui-turbo-60fps` 外接 HDMI/EVF 长期高负载观感欢迎社区实机反馈。 | **Open community checks.** On-camera `v2.51` spot checks for the 9-in-1 fused card and extended external HDMI/EVF impressions for optional `--ui-turbo-60fps` remain welcome from community testers. |
+
+---
+
 ## v0.3.4 — 四帧率 Open Gate 实机通过与跨平台构建修复 / 4-Framerate Open Gate & Cross-Platform Build Fixes
 
 | 简体中文 | English |

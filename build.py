@@ -44,8 +44,11 @@ from src.bundle_r3 import (  # noqa: E402
     package_slot2_sd_card,
 )
 from src.customizer.engine import (  # noqa: E402
+    ALL_9IN1_IDS,
+    FULL_6IN1_IDS,
     LIVE_MODULE_IDS,
     MODULE_CATALOG,
+    PLAN_B_IDS,
     PRESETS,
     compose_custom_manifest,
     compute_budget,
@@ -55,11 +58,18 @@ from src.customizer.engine import (  # noqa: E402
 from src.customizer.server import run_ui_server  # noqa: E402
 from src.fast_waveform.builder import build_fast_waveform  # noqa: E402
 from src.firmware_dat import FirmwareImage, load_firmware_image  # noqa: E402
+from src.flog2c_cinema import (  # noqa: E402
+    SUPPORTED_SHARPNESS_MODES,
+    build_flog2c_cinema,
+    build_flog2c_cinema_sec5_patches,
+)
 from src.hdmi_monitor.builder import build_hdmi_standalone_words  # noqa: E402
 from src.opengate_24p import build_opengate_24p  # noqa: E402
+from src.opengate_48p import SUPPORTED_OG48_FPS_MODES, build_opengate_48p  # noqa: E402
 from src.oversampled_4k import build_oversampled_4k  # noqa: E402
 from src.raw_a.builder import build_raw_a_standalone  # noqa: E402
 from src.shutter_180.builder import build_shutter_180  # noqa: E402
+from src.ui_turbo import SUPPORTED_UI_TURBO_MODES  # noqa: E402
 
 DEFAULT_TARGET = "full"
 TARGETS = (
@@ -69,16 +79,60 @@ TARGETS = (
     "fast-waveform",
     "hdmi-4x3",
     "raw-a",
+    "ui-turbo",
     "r3",
     DEFAULT_TARGET,
+    "plan-b",
 )
+EXPERIMENTAL_TARGETS = ("opengate-48p", "flog2c-cinema")
 DEFAULT_RECIPE_V250 = ROOT / "recipes" / "gfx100ii_v250_slot2.json"
 
 
-def _write_manifest(out_path: Path, words: List[dict]) -> str:
-    payload = (json.dumps({"words": words}, indent=2) + "\n").encode("utf-8")
+def _write_menu_files(files: dict[Path, bytes]) -> None:
+    """Check the entire menu file set before changing anything in an existing build."""
+    pending = []
+    for dest, content in files.items():
+        if dest.is_symlink() or (dest.exists() and (not dest.is_file() or dest.read_bytes() != content)):
+            raise FileExistsError(f"Refusing to replace {dest}. Choose a fresh --out-dir.")
+        if not dest.exists():
+            pending.append((dest, content))
+    for dest, content in pending:
+        with dest.open("xb") as stream:
+            stream.write(content)
+
+
+def _write_manifest(
+    out_path: Path,
+    words: List[dict],
+    payload_blobs: Optional[List[dict]] = None,
+) -> str:
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_bytes(payload)
+    doc: Dict[str, object] = {"words": words}
+    menu_files = {}
+    if payload_blobs:
+        payload_entries: List[dict] = []
+        stem = out_path.name.replace(".ram_patches.json", "")
+        for idx, p in enumerate(payload_blobs):
+            bin_name = p.get("filename") or f"{stem}_payload{idx}.bin"
+            bin_path = out_path.parent / bin_name
+            bin_bytes: bytes = p["bytes"]
+            if Path(bin_name).name != bin_name or bin_path in menu_files or bin_path == out_path:
+                raise ValueError(f"Invalid or duplicate menu payload filename: {bin_name}")
+            menu_files[bin_path] = bin_bytes
+            payload_entries.append(
+                {
+                    "address": int(p["address"]),
+                    "file": bin_name,
+                    "sha256": p["sha256"],
+                    "replaces": p["replaces"],
+                }
+            )
+        doc["payloads"] = payload_entries
+    payload = (json.dumps(doc, indent=2) + "\n").encode("utf-8")
+    if menu_files:
+        _write_menu_files({**menu_files, out_path: payload})
+    else:
+        out_path.write_bytes(payload)
     return hashlib.sha256(payload).hexdigest()
 
 
@@ -99,9 +153,36 @@ def _checked_packager(value: Optional[str]) -> Path:
     return path
 
 
+def _validate_experimental_args(args: argparse.Namespace) -> None:
+    """Reject options that would otherwise silently build a different camera image."""
+    og = args.target == "opengate-48p"
+    cinema = args.target == "flog2c-cinema" or args.flog2c_cinema
+    rf_crop = bool(getattr(args, "rf_crop", False))
+    ui_turbo_flag = bool(getattr(args, "ui_turbo", False))
+    ui_turbo_mode = getattr(args, "ui_turbo_mode", None)
+    ui_turbo_60fps = bool(getattr(args, "ui_turbo_60fps", False))
+    feats_has_ui = bool(args.features) and ("ui-turbo" in normalize_features([x.strip() for x in args.features.split(",") if x.strip()]))
+    ui_turbo_active = args.target == "ui-turbo" or ui_turbo_flag or feats_has_ui
+    fused = args.target == "plan-b" and (rf_crop or ui_turbo_flag)
+    if (og or cinema or fused) and (args.features or args.budget or args.ui or args.raw_ui or args.list):
+        raise ValueError("Experimental/fused targets require a standalone --target build")
+    if rf_crop and args.target != "plan-b":
+        raise ValueError("--rf-crop requires --target plan-b")
+    if ui_turbo_flag and args.target not in ("plan-b", "full", "r3"):
+        raise ValueError("--ui-turbo requires --target plan-b, full, or r3 (or use --target ui-turbo / --features ...,ui-turbo)")
+    if (ui_turbo_mode is not None or ui_turbo_60fps) and not ui_turbo_active:
+        raise ValueError("--ui-turbo-mode and --ui-turbo-60fps require --target ui-turbo, --ui-turbo, or --features ...,ui-turbo")
+    if not og and (args.flog2c_cinema or args.og48_fps is not None):
+        raise ValueError("--flog2c-cinema and --og48-fps require --target opengate-48p")
+    if (args.cinema_matrix or args.cinema_sharpness is not None) and not cinema:
+        raise ValueError("Enable --flog2c-cinema or use --target flog2c-cinema for Cinema options")
+
+
 def run_build(args: argparse.Namespace) -> dict:
     if not __debug__:
         raise RuntimeError("Build checks require Python without -O or PYTHONOPTIMIZE")
+
+    _validate_experimental_args(args)
 
     if args.list:
         out = {"modules": list(MODULE_CATALOG), "presets": list(PRESETS)}
@@ -111,9 +192,16 @@ def run_build(args: argparse.Namespace) -> dict:
     if args.budget:
         feats = [x.strip() for x in (args.features or "").split(",") if x.strip()]
         if not feats:
-            feats = list(LIVE_MODULE_IDS) if args.target == "full" else (
-                ["og-24p", "oversampled-4k", "shutter-180", "fast-waveform"] if args.target == "r3" else [args.target]
-            )
+            if args.target == "full":
+                feats = list(FULL_6IN1_IDS)
+            elif args.target == "plan-b":
+                feats = list(PLAN_B_IDS)
+            elif args.target == "r3":
+                feats = ["og-24p", "oversampled-4k", "shutter-180", "fast-waveform"]
+            elif args.target == "ui-turbo":
+                feats = ["ui-turbo"]
+            else:
+                feats = [args.target]
         b = compute_budget(feats, compact_raw_bss=args.compact_raw_bss)
         print(json.dumps(b, ensure_ascii=False, indent=2))
         return b
@@ -173,7 +261,16 @@ def run_build(args: argparse.Namespace) -> dict:
             et = load_firmware_image("eterna55", explicit_path=eterna_dat, firmware_dir=fw_dir, cache_dir=cache_dir)
             print(f"  OK: {et.dat_path.name} (ETERNA 55 v{et.spec.version}, SHA-256 verified)")
 
-        composed = compose_custom_manifest(gfx, et, fw_ver, feats)
+        ui_mode = args.ui_turbo_mode or "fast"
+        ui_60fps = bool(getattr(args, "ui_turbo_60fps", False))
+        composed = compose_custom_manifest(
+            gfx,
+            et,
+            fw_ver,
+            feats,
+            ui_turbo_mode=ui_mode,
+            ui_turbo_single_vsync=ui_60fps,
+        )
         try:
             uni = verify_custom_in_unicorn(composed)
         except ImportError:
@@ -181,7 +278,7 @@ def run_build(args: argparse.Namespace) -> dict:
 
         slug = "_".join(composed["features"])
         manifest_path = out_dir / f"custom_{slug}_{tag}.ram_patches.json"
-        digest = _write_manifest(manifest_path, composed["words"])
+        digest = _write_manifest(manifest_path, composed["words"], composed.get("payload_blobs"))
         print(
             f"[PASS] {manifest_path.name}: {len(composed['words'])} words "
             f"(features={','.join(composed['features'])}, chain={'->'.join(composed['leaf_chain']) or 'sec4'}), "
@@ -224,10 +321,18 @@ def run_build(args: argparse.Namespace) -> dict:
 
     # Preset target mode (`--target ...`)
     target = args.target
-    if target not in (*TARGETS, "all"):
+    if target not in (*TARGETS, *EXPERIMENTAL_TARGETS, "all"):
         raise ValueError(f"Unsupported build target: {target}")
     targets = TARGETS if target == "all" else (target,)
-    needs_eterna = any(t in ("opengate-24p", "r3", "full") for t in targets)
+    cinema_sharp = args.cinema_sharpness or "eterna"
+    cinema_matrix = bool(getattr(args, "cinema_matrix", False))
+    with_flog2c_cinema = bool(getattr(args, "flog2c_cinema", False))
+    flog2c_needs_eterna = (cinema_sharp == "eterna") or cinema_matrix
+    needs_eterna = any(
+        t in ("opengate-24p", "opengate-48p", "r3", "full", "plan-b")
+        or (t == "flog2c-cinema" and flog2c_needs_eterna)
+        for t in targets
+    )
 
     print(f"[build] Loading official GFX100 II v{fw_ver} firmware (.DAT)...")
     gfx = load_firmware_image(fw_key, explicit_path=gfx_dat, firmware_dir=fw_dir, cache_dir=cache_dir)
@@ -235,7 +340,7 @@ def run_build(args: argparse.Namespace) -> dict:
 
     et = None
     if needs_eterna:
-        print("[build] Loading official GFX ETERNA 55 firmware (.DAT) for Open Gate tables...")
+        print("[build] Loading official GFX ETERNA 55 firmware (.DAT) for Open Gate / Cinema tables...")
         et = load_firmware_image("eterna55", explicit_path=eterna_dat, firmware_dir=fw_dir, cache_dir=cache_dir)
         print(f"  OK: {et.dat_path.name} (ETERNA 55 v{et.spec.version}, SHA-256 verified)")
 
@@ -292,6 +397,40 @@ def run_build(args: argparse.Namespace) -> dict:
                 f"sha256={digest[:16]}..."
             )
 
+        elif item == "ui-turbo":
+            ui_mode = args.ui_turbo_mode or "fast"
+            ui_60fps = bool(getattr(args, "ui_turbo_60fps", False))
+            composed = compose_custom_manifest(
+                gfx,
+                None,
+                fw_ver,
+                ["ui-turbo"],
+                ui_turbo_mode=ui_mode,
+                ui_turbo_single_vsync=ui_60fps,
+            )
+            try:
+                uni = verify_custom_in_unicorn(composed)
+            except ImportError:
+                uni = {"ok": True, "skipped": "unicorn not installed"}
+            vsync_tag = "60fps" if ui_60fps else "safe"
+            stem = f"ui_turbo_{ui_mode}_{vsync_tag}"
+            path = out_dir / f"{stem}_{tag}.ram_patches.json"
+            digest = _write_manifest(path, composed["words"], composed.get("payload_blobs"))
+            manifests[item] = {
+                "path": str(path),
+                "sha256": digest,
+                "version": fw_ver,
+                "features": composed["features"],
+                "total_words": len(composed["words"]),
+                "ui_turbo": composed["ui_turbo"]["meta"],
+                "unicorn": uni,
+            }
+            print(
+                f"[PASS] {path.name}: {len(composed['words'])} words + "
+                f"{composed['ui_turbo']['payload_size']} B payload "
+                f"(UI Turbo {ui_mode}, {1 if ui_60fps else 2}-VSYNC), sha256={digest[:16]}..."
+            )
+
         elif item == "opengate-24p":
             assert et is not None
             words, _sec5, meta = build_opengate_24p(gfx, et, version=fw_ver)
@@ -303,29 +442,116 @@ def run_build(args: argparse.Namespace) -> dict:
                 f"({meta['sec5_writes']} sec5, {meta['sec6_writes']} sec6), sha256={digest[:16]}..."
             )
 
-        elif item == "r3":
+        elif item == "opengate-48p":
             assert et is not None
-            words, _sec5, meta = build_r3_video_quartet(gfx, et, version=fw_ver, wave_ms=30)
-            path = out_dir / f"r3_video_quartet_{tag}.ram_patches.json"
+            fps_mode = args.og48_fps or "48.00"
+            extra_sec5: Dict[int, tuple] = {}
+            cinema_meta = None
+            if with_flog2c_cinema:
+                c_patches, cinema_meta = build_flog2c_cinema_sec5_patches(
+                    gfx, sharpness=cinema_sharp, cinema_matrix=cinema_matrix, et=et
+                )
+                extra_sec5.update(c_patches)
+            words, _sec5, meta = build_opengate_48p(
+                gfx, et, version=fw_ver, fps_mode=fps_mode, extra_sec5_patches=extra_sec5 or None
+            )
+            if cinema_meta is not None:
+                meta["flog2c_cinema"] = cinema_meta
+            suffix = "_4795" if fps_mode == "47.95" else ""
+            if with_flog2c_cinema:
+                suffix += f"_cinema_{cinema_sharp}" + ("_mtx" if cinema_matrix else "")
+            path = out_dir / f"opengate_48p{suffix}_{tag}.ram_patches.json"
             digest = _write_manifest(path, words)
             manifests[item] = {"path": str(path), "sha256": digest, **meta}
             print(
                 f"[PASS] {path.name}: {len(words)} words "
-                f"(base={meta['base_words']} [1 tail-branch], fast-waveform={meta['fast_waveform_words']} "
-                f"[{meta['wave_ms']} ms / {meta['nominal_max_fps']} fps], cave_free={meta['cave_free_bytes']} B), "
-                f"sha256={digest[:16]}..."
+                f"({meta['fps_mode']}P, {meta['sec5_writes']} sec5, {meta['sec6_writes']} sec6, "
+                f"cave_free={meta['cave_free_bytes']} B), sha256={digest[:16]}..."
             )
+
+        elif item == "flog2c-cinema":
+            words, _sec5, meta = build_flog2c_cinema(
+                gfx, version=fw_ver, sharpness=cinema_sharp, cinema_matrix=cinema_matrix, et=et
+            )
+            suffix = f"_{cinema_sharp}" + ("_mtx" if cinema_matrix else "")
+            path = out_dir / f"flog2c_cinema{suffix}_{tag}.ram_patches.json"
+            digest = _write_manifest(path, words)
+            manifests[item] = {"path": str(path), "sha256": digest, **meta}
+            print(
+                f"[PASS] {path.name}: {len(words)} words "
+                f"(sharpness={meta['sharpness_mode']}, matrix={meta['cinema_matrix']}, "
+                f"{meta['sec5_writes']} sec5, cave_free={meta['cave_free_bytes']} B), sha256={digest[:16]}..."
+            )
+
+        elif item == "r3":
+            assert et is not None
+            if getattr(args, "ui_turbo", False):
+                ui_mode = args.ui_turbo_mode or "fast"
+                ui_60fps = bool(getattr(args, "ui_turbo_60fps", False))
+                composed = compose_custom_manifest(
+                    gfx,
+                    et,
+                    fw_ver,
+                    ["og-24p", "oversampled-4k", "shutter-180", "fast-waveform", "ui-turbo"],
+                    ui_turbo_mode=ui_mode,
+                    ui_turbo_single_vsync=ui_60fps,
+                )
+                try:
+                    uni = verify_custom_in_unicorn(composed)
+                except ImportError:
+                    uni = {"ok": True, "skipped": "unicorn not installed"}
+                vsync_tag = "60fps" if ui_60fps else "safe"
+                path = out_dir / f"r3_ui_turbo_{ui_mode}_{vsync_tag}_{tag}.ram_patches.json"
+                digest = _write_manifest(path, composed["words"], composed.get("payload_blobs"))
+                manifests[item] = {
+                    "path": str(path),
+                    "sha256": digest,
+                    "version": fw_ver,
+                    "features": composed["features"],
+                    "leaf_chain": composed["leaf_chain"],
+                    "total_words": len(composed["words"]),
+                    "ui_turbo": composed["ui_turbo"]["meta"],
+                    "unicorn": uni,
+                }
+                print(
+                    f"[PASS] {path.name}: {len(composed['words'])} words + UI Turbo ({ui_mode}, {vsync_tag}), "
+                    f"sha256={digest[:16]}..."
+                )
+            else:
+                words, _sec5, meta = build_r3_video_quartet(gfx, et, version=fw_ver, wave_ms=30)
+                path = out_dir / f"r3_video_quartet_{tag}.ram_patches.json"
+                digest = _write_manifest(path, words)
+                manifests[item] = {"path": str(path), "sha256": digest, **meta}
+                print(
+                    f"[PASS] {path.name}: {len(words)} words "
+                    f"(base={meta['base_words']} [1 tail-branch], fast-waveform={meta['fast_waveform_words']} "
+                    f"[{meta['wave_ms']} ms / {meta['nominal_max_fps']} fps], cave_free={meta['cave_free_bytes']} B), "
+                    f"sha256={digest[:16]}..."
+                )
 
         elif item == "full":
             assert et is not None
-            composed = compose_custom_manifest(gfx, et, fw_ver, list(LIVE_MODULE_IDS))
+            with_ui = bool(getattr(args, "ui_turbo", False))
+            ui_mode = args.ui_turbo_mode or "fast"
+            ui_60fps = bool(getattr(args, "ui_turbo_60fps", False))
+            feats_full = [*FULL_6IN1_IDS, "ui-turbo"] if with_ui else list(FULL_6IN1_IDS)
+            composed = compose_custom_manifest(
+                gfx,
+                et,
+                fw_ver,
+                feats_full,
+                ui_turbo_mode=ui_mode,
+                ui_turbo_single_vsync=ui_60fps,
+            )
             try:
                 uni = verify_custom_in_unicorn(composed)
             except ImportError:
                 uni = {"ok": True, "skipped": "unicorn not installed"}
-            path = out_dir / f"full_6in1_{tag}.ram_patches.json"
-            digest = _write_manifest(path, composed["words"])
-            manifests[item] = {
+            vsync_tag = "60fps" if ui_60fps else "safe"
+            stem = f"full_6in1_ui_turbo_{ui_mode}_{vsync_tag}" if with_ui else "full_6in1"
+            path = out_dir / f"{stem}_{tag}.ram_patches.json"
+            digest = _write_manifest(path, composed["words"], composed.get("payload_blobs"))
+            full_entry: Dict[str, object] = {
                 "path": str(path),
                 "sha256": digest,
                 "version": fw_ver,
@@ -334,12 +560,105 @@ def run_build(args: argparse.Namespace) -> dict:
                 "total_words": len(composed["words"]),
                 "unicorn": uni,
             }
+            if with_ui:
+                full_entry["ui_turbo"] = composed["ui_turbo"]["meta"]
+            manifests[item] = full_entry
             print(
                 f"[PASS] {path.name}: {len(composed['words'])} words "
-                f"(6-in-1: {','.join(composed['features'])}), sha256={digest[:16]}..."
+                f"({','.join(composed['features'])}), sha256={digest[:16]}..."
             )
 
+        elif item == "plan-b":
+            assert et is not None
+            with_rf_crop = bool(getattr(args, "rf_crop", False))
+            with_ui_turbo = bool(getattr(args, "ui_turbo", False))
+            ui_mode = args.ui_turbo_mode or "fast"
+            ui_60fps = bool(getattr(args, "ui_turbo_60fps", False))
+            feats_pb = list(PLAN_B_IDS)
+            if with_rf_crop:
+                feats_pb.append("rf-crop")
+            if with_ui_turbo:
+                feats_pb.append("ui-turbo")
+            composed = compose_custom_manifest(
+                gfx,
+                et,
+                fw_ver,
+                feats_pb,
+                raw_a_default_on=True,
+                sh180_default_on=True,
+                flog2_sharp=True,
+                flog2_sharp_default=1,
+                rf_crop=with_rf_crop,
+                ui_turbo_mode=ui_mode,
+                ui_turbo_single_vsync=ui_60fps,
+            )
+            try:
+                uni = verify_custom_in_unicorn(composed)
+            except ImportError:
+                uni = {"ok": True, "skipped": "unicorn not installed"}
+            digest12 = composed["native_menu"]["payload_sha256"][:12]
+            vsync_tag = "60fps" if ui_60fps else "safe"
+            stem = "plan_b_native_menu"
+            if with_rf_crop or with_ui_turbo:
+                if not uni.get("ok") or uni.get("skipped"):
+                    raise RuntimeError("Plan B with --rf-crop / --ui-turbo requires successful Unicorn verification")
+                parts = ["plan_b"]
+                if with_rf_crop:
+                    parts.append("rf_crop")
+                if with_ui_turbo:
+                    parts.extend(["ui_turbo", ui_mode, vsync_tag])
+                parts.append(digest12)
+                stem = "_".join(parts)
+            path = out_dir / f"{stem}_{tag}.ram_patches.json"
+            digest = _write_manifest(path, composed["words"], composed.get("payload_blobs"))
+            plan_b_entry: Dict[str, object] = {
+                "path": str(path),
+                "sha256": digest,
+                "version": fw_ver,
+                "features": composed["features"],
+                "leaf_chain": composed["leaf_chain"],
+                "total_words": len(composed["words"]),
+                "native_menu": composed["native_menu"]["meta"],
+                "unicorn": uni,
+            }
+            if with_rf_crop:
+                rf_meta = composed["native_menu"]["meta"]["rf_crop"]
+                plan_b_entry["rf_crop"] = rf_meta
+                plan_b_entry["sec5_writes"] = composed["sec5_writes"]
+                plan_b_entry["sec6_writes"] = composed["sec6_writes"]
+            if with_ui_turbo:
+                plan_b_entry["ui_turbo"] = composed["ui_turbo"]["meta"]
+            manifests[item] = plan_b_entry
+            print(
+                f"[PASS] {path.name}: {len(composed['words'])} words + "
+                f"{composed['native_menu']['payload_size']} B native payload "
+                f"({','.join(composed['features'])}), sha256={digest[:16]}..."
+            )
+            if with_rf_crop:
+                rf_meta = composed["native_menu"]["meta"]["rf_crop"]
+                print(
+                    f"[RF-CROP] Stills digital crop OFF / 1.3x / 1.8x / 2.3x "
+                    f"(RAM-only, code={rf_meta['code_bytes']} B, "
+                    f"sec5={rf_meta['sec5_patch_count']}, sec6={rf_meta['sec6_patch_count']})"
+                )
+            if with_ui_turbo:
+                ui_meta = composed["ui_turbo"]["meta"]
+                print(
+                    f"[UI-TURBO] Global UI boost ({ui_meta['animation']}, {ui_meta['vsync']}-VSYNC, "
+                    f"payload={ui_meta['payload_bytes']} B @ {ui_meta['payload_address']})"
+                )
+
     receipt["manifests"] = manifests
+    # Keep variant SD pair, ZIP and receipt tied to the exact preset.
+    variant = None
+    with_rf_crop = bool(getattr(args, "rf_crop", False))
+    with_ui_turbo = bool(getattr(args, "ui_turbo", False))
+    if (
+        target in (*EXPERIMENTAL_TARGETS, "ui-turbo")
+        or (target == "plan-b" and (with_rf_crop or with_ui_turbo))
+        or (target in ("full", "r3") and with_ui_turbo)
+    ):
+        variant = Path(manifests[target]["path"]).name.removesuffix(f"_{tag}.ram_patches.json")
 
     if args.sd_card:
         assert packager is not None
@@ -347,6 +666,7 @@ def run_build(args: argparse.Namespace) -> dict:
         patch_path = Path(manifests[sd_target]["path"])
         recipe_path = Path(args.recipe).resolve() if args.recipe else DEFAULT_RECIPE_V250
         recipe_bytes = None if args.recipe else derive_slot2_recipe(recipe_path, gfx, fw_ver)
+        sd_target = variant or sd_target
         sd_out = out_dir / f"sd-card-{sd_target}-{tag}"
         zip_name = f"gfx100ii_{sd_target}_{tag}_slot2.zip" if args.zip else None
         print(f"[build] Packaging & auditing Slot 2 SD card for `{sd_target}` (v{fw_ver})...")
@@ -365,7 +685,8 @@ def run_build(args: argparse.Namespace) -> dict:
             f"(0 unapproved ffboot bytes, marble_init CRC32 verified)"
         )
 
-    receipt_path = out_dir / f"build_receipt_{tag}.json"
+    receipt_tag = f"{variant}_{tag}" if variant else tag
+    receipt_path = out_dir / f"build_receipt_{receipt_tag}.json"
     receipt_path.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     print(f"[build] Receipt written to {receipt_path}")
     return receipt
@@ -377,9 +698,52 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--target",
-        choices=(*TARGETS, "all"),
+        choices=(*TARGETS, *EXPERIMENTAL_TARGETS, "all"),
         default=DEFAULT_TARGET,
-        help="Default: full (6-in-1). Also supports r3 (4-in-1), individual modules, or all.",
+        help="Default: full (6-in-1). Also supports plan-b, ui-turbo, r3 (4-in-1), individual modules, opengate-48p, flog2c-cinema, or all (stable targets only).",
+    )
+    p.add_argument(
+        "--og48-fps",
+        choices=SUPPORTED_OG48_FPS_MODES,
+        default=None,
+        help="High-framerate mode for `--target opengate-48p`: 48.00 (default, true 48.000 fps) or 47.95 (48000/1001 fps).",
+    )
+    p.add_argument(
+        "--flog2c-cinema",
+        action="store_true",
+        help="Compose `flog2c-cinema` ISP tuning onto `--target opengate-48p` in a single Slot 2 boot.",
+    )
+    p.add_argument(
+        "--cinema-sharpness",
+        choices=SUPPORTED_SHARPNESS_MODES,
+        default=None,
+        help="F-Log/2/2C base sharpness mode for `flog2c-cinema`: eterna (default, ETERNA 55 [5..0]), half (stock>>1), or zero (0).",
+    )
+    p.add_argument(
+        "--cinema-matrix",
+        action="store_true",
+        help="Experimental: also override F-Log2 C 3x3 color matrix (idx 22) with ETERNA 55's matrix (verify on ColorChecker).",
+    )
+    p.add_argument(
+        "--rf-crop",
+        action="store_true",
+        help="Enable GFX100RF 4-mode digital stills crop (OFF / 1.3x / 1.8x / 2.3x, RAM-only) for --target plan-b.",
+    )
+    p.add_argument(
+        "--ui-turbo",
+        action="store_true",
+        help="Compose Global UI Responsiveness Boost (`ui-turbo`) onto --target plan-b, full, or r3.",
+    )
+    p.add_argument(
+        "--ui-turbo-mode",
+        choices=SUPPORTED_UI_TURBO_MODES,
+        default=None,
+        help="UI Turbo menu animation policy: fast (default, 64 ms slides + instant OK/fade) or instant (0-frame snap).",
+    )
+    p.add_argument(
+        "--ui-turbo-60fps",
+        action="store_true",
+        help="Experimental: enable single-VSYNC 60fps OSD refresh in UI Turbo (default OFF = safe dual-VSYNC).",
     )
     p.add_argument(
         "--features",
@@ -426,7 +790,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
     try:
         run_build(args)
-    except PackagerError as exc:
+    except (ValueError, FileExistsError) as exc:
         parser.error(str(exc))
     return 0
 

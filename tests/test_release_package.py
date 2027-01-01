@@ -177,11 +177,79 @@ class TestReleaseAudit(unittest.TestCase):
 
 
 class TestTargets(unittest.TestCase):
+    def test_existing_menu_pair_cannot_be_partially_replaced(self):
+        import build as cli
+
+        with tempfile.TemporaryDirectory() as folder:
+            dest = Path(folder) / "menu.ram_patches.json"
+            payload = dest.with_name("native_menu_v250.bin")
+            spec = dict(filename=payload.name, address=0xDB1000, bytes=b"test", sha256="test", replaces="zero")
+            dest.write_bytes(b"existing")
+            with self.assertRaises(FileExistsError):
+                cli._write_manifest(dest, [], [spec])
+            self.assertFalse(payload.exists())
+            self.assertEqual(dest.read_bytes(), b"existing")
+            fresh = dest.with_name("new.ram_patches.json")
+            first = cli._write_manifest(fresh, [], [spec])
+            self.assertEqual(cli._write_manifest(fresh, [], [spec]), first)
+            with self.assertRaises(FileExistsError):
+                cli._write_manifest(fresh, [], [dict(spec, bytes=b"changed")])
+            self.assertEqual(payload.read_bytes(), b"test")
+
+    def test_desktop_menu_builds_keep_separate_payloads(self):
+        from io import BytesIO
+        from unittest.mock import patch
+        import json
+        from src.customizer import server
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(server, "load_firmware_image"), \
+                patch.object(server, "verify_custom_in_unicorn", return_value={"ok": True}), \
+                patch.object(server, "compose_custom_manifest") as compose:
+            handler = server.create_ui_handler(firmware_dir=Path(folder), out_dir=Path(folder))
+            req = object.__new__(handler)
+            req.path = "/api/build"
+            body = json.dumps({"features": ["native-menu", "shutter-180"]}).encode()
+            req.headers = {"Content-Length": str(len(body))}
+            results = []
+            req._send_json = lambda code, data: results.append((code, data))
+            for blob in (b"first", b"second"):
+                compose.return_value = dict(words=[], features=[], leaf_chain=[], budget={}, payload_blobs=[
+                    dict(filename="menu.bin", address=0xDB1000, sha256="", replaces="", bytes=blob)
+                ])
+                req.rfile = BytesIO(body)
+                req.do_POST()
+                self.assertEqual(results[-1][0], 200, results[-1])
+            self.assertNotEqual(results[0][1]["download_url"], results[1][1]["download_url"])
+            for (_, record), expected in zip(results, (b"first", b"second")):
+                manifest = Path(record["manifest_path"])
+                payload = json.loads(manifest.read_bytes())["payloads"][0]
+                self.assertEqual((manifest.parent / payload["file"]).read_bytes(), expected)
+
+    def test_plan_b_rejects_experimental_overlays(self):
+        import build as cli
+        from unittest.mock import patch
+
+        parser = cli.build_arg_parser()
+        self.assertTrue(set(cli.TARGETS).isdisjoint(cli.EXPERIMENTAL_TARGETS))
+        for flags in (
+            ["--og48-fps", "48.00"],
+            ["--flog2c-cinema"],
+            ["--ui-turbo-mode", "instant"],
+            ["--ui-turbo-60fps"],
+            ["--rf-crop", "--budget"],
+            ["--rf-crop", "--features", "og-24p"],
+            ["--ui-turbo", "--features", "og-24p"],
+        ):
+            with self.subTest(flags=flags), patch.object(cli, "load_firmware_image") as loader:
+                with self.assertRaises(ValueError):
+                    cli.run_build(parser.parse_args(["--target", "plan-b", *flags]))
+                loader.assert_not_called()
+
     def test_v030_targets_and_modular_flags(self):
         import build as cli
         from contextlib import redirect_stderr
         from io import StringIO
-        from src.customizer.engine import LIVE_MODULE_IDS, compute_budget
+        from src.customizer.engine import ALL_9IN1_IDS, LIVE_MODULE_IDS, compute_budget
         from src.raw_a.lzss import lzss_2bit_compress, lzss_2bit_verify_inplace
 
         parser = cli.build_arg_parser()
@@ -189,18 +257,45 @@ class TestTargets(unittest.TestCase):
         self.assertEqual(parser.parse_args(["--fw-version", "2.51"]).target, "full")
         self.assertEqual(
             set(cli.TARGETS),
-            {"full", "r3", "opengate-24p", "oversampled-4k", "shutter-180", "fast-waveform", "hdmi-4x3", "raw-a"},
+            {
+                "full",
+                "plan-b",
+                "ui-turbo",
+                "r3",
+                "opengate-24p",
+                "oversampled-4k",
+                "shutter-180",
+                "fast-waveform",
+                "hdmi-4x3",
+                "raw-a",
+            },
         )
+        self.assertEqual(set(cli.EXPERIMENTAL_TARGETS), {"opengate-48p", "flog2c-cinema"})
         with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
             parser.parse_args(["--target", "r2"])
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            parser.parse_args(["--target", "lut-3d"])
 
-        # Verify 6-in-1 budget fits without RX spill and reserved slots are blocked from direct build
+        # Verify all 9 live modules (9-in-1) fit without RX spill and reserved AF slots stay blocked
+        self.assertEqual(set(LIVE_MODULE_IDS), set(ALL_9IN1_IDS))
         b_full = compute_budget(LIVE_MODULE_IDS)
         self.assertTrue(b_full["can_build_now"])
         self.assertTrue(b_full["fits_ffboot"])
         self.assertEqual(b_full["sec4_data"]["spill_to_rx"], 0)
         self.assertGreaterEqual(b_full["sec4_rx"]["free"], 64)
         self.assertGreaterEqual(b_full["sec4_data"]["free"], 8)
+        self.assertGreater(b_full["cavity"]["free"], 1_000_000)
+
+        # Standalone ui-turbo builds without ETERNA and requires 0 Section-4 RX cave bytes
+        b_ui = compute_budget(["ui-turbo"])
+        self.assertTrue(b_ui["can_build_now"])
+        self.assertFalse(b_ui["needs_eterna"])
+        self.assertEqual(b_ui["sec4_rx"]["used"], 0)
+
+        # rf-crop without Plan B native-menu is cleanly rejected by budget validation
+        b_rf_alone = compute_budget(["rf-crop"])
+        self.assertFalse(b_rf_alone["can_build_now"])
+
         b_res = compute_budget(["shutter-180", "af-v7-serial"])
         self.assertFalse(b_res["can_build_now"])
 
@@ -325,7 +420,18 @@ class TestOptionalEndToEndBuild(unittest.TestCase):
             )
             self.assertEqual(
                 set(receipt_250["manifests"].keys()),
-                {"opengate-24p", "oversampled-4k", "shutter-180", "fast-waveform", "hdmi-4x3", "raw-a", "r3", "full"},
+                {
+                    "opengate-24p",
+                    "oversampled-4k",
+                    "shutter-180",
+                    "fast-waveform",
+                    "hdmi-4x3",
+                    "raw-a",
+                    "ui-turbo",
+                    "r3",
+                    "full",
+                    "plan-b",
+                },
             )
             self.assertEqual(receipt_250["manifests"]["r3"]["total_words"], 917)
             self.assertEqual(receipt_250["manifests"]["r3"]["wave_ms"], 30)
@@ -334,6 +440,12 @@ class TestOptionalEndToEndBuild(unittest.TestCase):
             self.assertEqual(receipt_250["manifests"]["full"]["features"], [
                 "og-24p", "oversampled-4k", "shutter-180", "fast-waveform", "hdmi-4x3", "raw-a",
             ])
+            self.assertEqual(receipt_250["manifests"]["plan-b"]["features"], [
+                "og-24p", "oversampled-4k", "shutter-180", "fast-waveform", "hdmi-4x3", "raw-a", "native-menu",
+            ])
+            self.assertEqual(receipt_250["manifests"]["plan-b"]["native_menu"]["tab_total_rows"], 27)
+            self.assertEqual(receipt_250["manifests"]["plan-b"]["native_menu"]["pixel_total_rows"], 14)
+            self.assertTrue((out_dir / "native_menu_v250.bin").is_file())
             self.assertEqual(
                 receipt_250["manifests"]["fast-waveform"]["sha256"],
                 "8fbeb92113792fb7d317273affbf7385d1eb3494fe854c5c5702e1c1b7e2416f",

@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from src.aarch64 import enc_bl
 from src.bundle_r3 import build_r3_video_quartet
-from src.customizer.engine import LIVE_MODULE_IDS, compose_custom_manifest
+from src.customizer.engine import ALL_9IN1_IDS, FULL_6IN1_IDS, PLAN_B_IDS, compose_custom_manifest
 from src.firmware_dat import FirmwareImage, SUPPORTED_FIRMWARES, load_firmware_image
 from src.hdmi_monitor.builder import HDMI_LEAF_BASE, HDMI_SITE, assemble_hdmi_leaf, assemble_hdmi_sec5_runtime
 from src.opengate_24p import (
@@ -728,8 +728,23 @@ class TestFourFpsCoupledModules(unittest.TestCase):
                 stream_state, skip_reason = struct.unpack("<2I", rcpu.mem_read(RAW_BSS_BASE + 0x20, 8))
                 self.assertEqual((stream_state, skip_reason, bool(opened_paths)), (want_state, want_skip, want_opened), (version, label))
 
-            # 4. All 63 non-empty module subsets compose with zero address/terminator conflict
-            for mask in range(1, 1 << len(LIVE_MODULE_IDS)):
-                feats = [m for i, m in enumerate(LIVE_MODULE_IDS) if mask & (1 << i)]
+            # 4. All 63 non-empty classic 6-in-1 subsets + v0.4.0 Plan B / RF Crop / UI Turbo
+            # combinations compose with zero address/terminator conflict
+            for mask in range(1, 1 << len(FULL_6IN1_IDS)):
+                feats = [m for i, m in enumerate(FULL_6IN1_IDS) if mask & (1 << i)]
                 res = compose_custom_manifest(gfx, et, version, feats, cached_raw=compiled_raw)
                 self.assertEqual(len(res["words"]), len({w["address"] for w in res["words"]}), (version, feats))
+
+            for feats in (
+                ["ui-turbo"],
+                [*FULL_6IN1_IDS, "ui-turbo"],
+                list(PLAN_B_IDS),
+                [*PLAN_B_IDS, "rf-crop"],
+                [*PLAN_B_IDS, "ui-turbo"],
+                list(ALL_9IN1_IDS),
+            ):
+                res = compose_custom_manifest(gfx, et, version, feats, cached_raw=compiled_raw)
+                self.assertEqual(len(res["words"]), len({w["address"] for w in res["words"]}), (version, feats))
+
+            with self.assertRaises(ValueError):
+                compose_custom_manifest(gfx, et, version, ["rf-crop"], cached_raw=compiled_raw)

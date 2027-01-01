@@ -20,7 +20,6 @@ import argparse
 import json
 import py_compile
 import re
-import sys
 from pathlib import Path
 from typing import List, Tuple
 
@@ -95,6 +94,31 @@ REQUIRED_FILES = (
     "src/raw_a/compiler.py",
     "src/raw_a/lzss.py",
     "src/raw_a/builder.py",
+    "src/native_menu/__init__.py",
+    "src/native_menu/builder.py",
+    "src/native_menu/ffvg_icons.py",
+    "src/opengate_48p.py",
+    "src/flog2c_cinema.py",
+    "src/rf_crop/__init__.py",
+    "src/rf_crop/builder.py",
+    "src/rf_crop/menu_strings.py",
+    "src/rf_crop/stills_spec.py",
+    "src/rf_crop/liveview_spec.py",
+    "src/rf_crop/rf_crop.h",
+    "src/rf_crop/rf_crop.c",
+    "src/rf_crop/rf_view.c",
+    "src/rf_crop/rf_xp5.c",
+    "src/rf_crop/rf_crop_shared.h",
+    "src/rf_crop/rf_stills_hooks.c",
+    "src/rf_crop/rf_liveview_hooks.c",
+    "src/rf_crop/rf_menu_hooks.c",
+    "src/ui_turbo/__init__.py",
+    "src/ui_turbo/core.py",
+    "src/ui_turbo/animation.py",
+    "src/ui_turbo/keys.py",
+    "src/ui_turbo/display.py",
+    "src/ui_turbo/touch.py",
+    "src/ui_turbo/builder.py",
     "src/customizer/__init__.py",
     "src/customizer/engine.py",
     "src/customizer/server.py",
@@ -173,7 +197,7 @@ def audit_repository(root: Path = ROOT) -> List[str]:
             findings.append(f"FORBIDDEN binary/vendor/artifact file in release tree: {rel_str}")
 
         # Text hygiene scans on source/docs/config files
-        if path.suffix.lower() in (".py", ".s", ".rs", ".toml", ".html", ".md", ".json", ".txt", ".yml", ".yaml", "") and path.name != "LICENSE":
+        if path.suffix.lower() in (".py", ".c", ".h", ".s", ".rs", ".toml", ".html", ".md", ".json", ".txt", ".yml", ".yaml", "") and path.name != "LICENSE":
             try:
                 text = path.read_text(encoding="utf-8")
             except UnicodeDecodeError:

@@ -387,6 +387,36 @@ def derive_slot2_recipe(base_recipe: Path, gfx: FirmwareImage, version: str) -> 
     return (json.dumps(data, indent=2) + "\n").encode("utf-8")
 
 
+def _xp5_zero_runs(prefix: bytes) -> List[Tuple[int, int]]:
+    """Mirror `fujimod` XP5 Request ABI 3 `zero_runs`: merged 64 KiB all-zero blocks after block 0."""
+    zero_block = 0x10000
+    max_runs = 16
+    zero_chunk = b"\x00" * zero_block
+    runs: List[Tuple[int, int]] = []
+    limit = (len(prefix) // zero_block) * zero_block
+    for start in range(zero_block, limit, zero_block):
+        if prefix[start : start + zero_block] == zero_chunk:
+            if runs and runs[-1][0] + runs[-1][1] == start:
+                runs[-1] = (runs[-1][0], runs[-1][1] + zero_block)
+            else:
+                runs.append((start, zero_block))
+    if len(runs) > max_runs:
+        runs.sort(key=lambda r: r[1], reverse=True)
+        runs = runs[:max_runs]
+        runs.sort()
+    return runs
+
+
+def _pack_xp5_zero_runs(runs: List[Tuple[int, int]]) -> bytes:
+    """Serialize up to 16 `(offset, length)` zero runs into the 264-byte ABI 3 table."""
+    assert len(runs) <= 16
+    buf = bytearray(8 + 16 * 16)
+    struct.pack_into("<Q", buf, 0, len(runs))
+    for i, (off, length) in enumerate(runs):
+        struct.pack_into("<QQ", buf, 8 + i * 16, off, length)
+    return bytes(buf)
+
+
 def package_slot2_sd_card(
     packager: Path,
     recipe: Path,
@@ -406,7 +436,33 @@ def package_slot2_sd_card(
     if not patch_json.is_file():
         raise FileNotFoundError(f"Patch manifest not found: {patch_json}")
 
-    all_words = json.loads(patch_json.read_text(encoding="utf-8"))["words"]
+    manifest_obj = json.loads(patch_json.read_text(encoding="utf-8"))
+    all_words = manifest_obj["words"]
+    all_payloads = manifest_obj.get("payloads", [])
+    checked_payloads = []
+    if all_payloads:
+        from .native_menu.builder import CAVITY_BASE, CAVITY_END
+
+        if out_dir.exists() or (zip_name and (out_dir.parent / zip_name).exists()):
+            raise FileExistsError("Menu build output exists. Choose a fresh --out-dir.")
+        for spec in all_payloads:
+            address = int(spec["address"])
+            file = patch_json.parent / spec["file"]
+            if file.name != spec["file"] or file.is_symlink() or not file.is_file():
+                raise ValueError("Expected a local, regular menu payload next to its manifest")
+            data = file.read_bytes()
+            end = address + len(data)
+            if not data or not CAVITY_BASE <= address < end <= CAVITY_END:
+                raise ValueError("Menu payload outside the reserved Slot 2 region")
+            if hashlib.sha256(data).hexdigest() != spec.get("sha256"):
+                raise ValueError(f"Payload sha256 mismatch for {file.name}")
+            if hashlib.sha256(bytes(len(data))).hexdigest() != spec.get("replaces"):
+                raise ValueError("Menu payload must replace an all-zero region")
+            if any(address < hi and lo < end for lo, hi, _ in checked_payloads):
+                raise ValueError("Overlapping menu payloads")
+            if any(address - 4 < int(w["address"]) < end for w in all_words):
+                raise ValueError("Patch word overlaps menu payload")
+            checked_payloads.append((address, end, data))
     out_dir.parent.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(prefix=".slot2-audit-", dir=out_dir.parent) as tmp:
@@ -433,6 +489,10 @@ def package_slot2_sd_card(
         assert len(fb_stock) == len(fb_built)
 
         expected = bytearray(fb_stock)
+        for p_lo, p_hi, data in checked_payloads:
+            if fb_stock[p_lo:p_hi] != bytes(len(data)):
+                raise ValueError(f"Stock boot region not clear at {p_lo:#x}")
+            expected[p_lo:p_hi] = data
         for w in all_words:
             a, o, n = int(w["address"]), int(w["old"]), int(w["new"])
             got = struct.unpack_from("<I", expected, a)[0]
@@ -444,22 +504,49 @@ def package_slot2_sd_card(
         mi_built = (built_dir / "marble_init.bin").read_bytes()
         assert len(mi_stock) == len(mi_built)
         mi_diffs = [i for i, (a, b) in enumerate(zip(mi_stock, mi_built, strict=True)) if a != b]
-        assert mi_diffs and mi_diffs[-1] - mi_diffs[0] < 4, f"marble_init diff > 4 B: {mi_diffs}"
+        assert mi_diffs, "marble_init.bin did not update ffboot.bin CRC32!"
         crc_stock = struct.pack("<I", zlib.crc32(fb_stock) & 0xFFFFFFFF)
         crc_built = struct.pack("<I", zlib.crc32(fb_built) & 0xFFFFFFFF)
-        assert any(
-            mi_stock[i : i + 4] == crc_stock and mi_built[i : i + 4] == crc_built
-            for i in range(max(0, mi_diffs[-1] - 3), mi_diffs[0] + 1)
-        ), "marble_init.bin CRC32 does not match ffboot.bin!"
 
-        if out_dir.exists():
+        # Locate the XP5 SETUP_SD_REQUEST header (ABI 3 carries CRC32 + 16-entry 64 KiB zero-run table).
+        req_needle = struct.pack("<QQ", 3, len(fb_stock)) + crc_stock
+        req_off = mi_stock.find(req_needle)
+        zero_run_offsets = []
+        if req_off >= 0 and mi_stock.find(req_needle, req_off + 1) == -1:
+            stock_runs = _xp5_zero_runs(fb_stock)
+            built_runs = _xp5_zero_runs(fb_built)
+            assert mi_stock[req_off + 48 : req_off + 312] == _pack_xp5_zero_runs(stock_runs), (
+                f"marble_init.bin stock zero-run table mismatch @ {req_off + 48:#x}"
+            )
+            expected_mi = bytearray(mi_stock)
+            expected_mi[req_off + 16 : req_off + 20] = crc_built
+            expected_mi[req_off + 48 : req_off + 312] = _pack_xp5_zero_runs(built_runs)
+            assert bytes(expected_mi) == mi_built, (
+                f"Unapproved byte delta detected in marble_init.bin! diffs={mi_diffs}"
+            )
+            # Prove the bootloader will NOT zero-fill over any injected RAM payload.
+            zero_run_offsets = [i for i in mi_diffs if i >= req_off + 48]
+            for p_lo, p_hi, _ in checked_payloads:
+                for r_off, r_len in built_runs:
+                    assert p_hi <= r_off or p_lo >= r_off + r_len, (
+                        f"marble_init zero-run [{r_off:#x}, {r_off + r_len:#x}) overlaps payload [{p_lo:#x}, {p_hi:#x})"
+                    )
+        else:
+            assert not all_payloads, "Payload build requires XP5 Request ABI 3 zero-run verification"
+            assert mi_diffs[-1] - mi_diffs[0] < 4, f"marble_init diff > 4 B: {mi_diffs}"
+            assert any(
+                mi_stock[i : i + 4] == crc_stock and mi_built[i : i + 4] == crc_built
+                for i in range(max(0, mi_diffs[-1] - 3), mi_diffs[0] + 1)
+            ), "marble_init.bin CRC32 does not match ffboot.bin!"
+
+        if out_dir.exists() and not all_payloads:
             shutil.rmtree(out_dir)
         built_dir.rename(out_dir)
 
         zip_path: Path | None = None
         if zip_name:
             zip_path = out_dir.parent / zip_name
-            with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            with zipfile.ZipFile(zip_path, "x" if all_payloads else "w", compression=zipfile.ZIP_DEFLATED) as zf:
                 for p in sorted(out_dir.iterdir()):
                     zf.write(p, arcname=p.name)
             with zipfile.ZipFile(zip_path) as zf:
@@ -470,7 +557,8 @@ def package_slot2_sd_card(
         "zip_path": str(zip_path) if zip_path else None,
         "manifest_sha256": sha256_file(patch_json),
         "unapproved_ffboot_bytes": 0,
-        "marble_init_crc_offsets": mi_diffs,
+        "marble_init_crc_offsets": [i for i in mi_diffs if i not in zero_run_offsets],
+        "marble_init_zero_run_offsets": zero_run_offsets,
         "files": [
             {"file": p.name, "size": p.stat().st_size, "sha256": sha256_file(p)}
             for p in sorted(out_dir.iterdir())

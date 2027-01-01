@@ -584,6 +584,8 @@ function renderMemMap() {
   if (!b) return;
   document.getElementById("map-fw-tag").textContent = `GFX100 II v${state.fw}`;
   const rows = [
+    ["Post-Sec1 RWX 空洞 (方案 B + 裁切)", "0x00DB1000..0x00EF8000", "原生菜单、图标、RF 数码裁切", 1339392, (b.cavity && b.cavity.plan_b_bytes) || 0],
+    ["Post-Sec1 RWX 空洞 (UI Turbo)", "0x00EF8000..0x00F00000", "全局 UI 提速代码与状态", 32768, (b.cavity && b.cavity.ui_turbo_bytes) || 0],
     ["Section-4 .text RX 空洞", "0x016F5368..0x016F6000", "视频补丁与引导跳板", 3224, b.sec4_rx.used],
     ["Section-4 非代码段尾（3 块）", "0x01CABC70 / 0x01D02CE0 / 0x01DF5A80", "RAW-A / HDMI 压缩载荷", 3112, b.sec4_data.used],
     ["shutter-180 独立尾字", "0x01DF5FFC..0x01DF6000", "180° 快门跨菜单状态字", 4, state.selected.has("shutter-180") ? 4 : 0],
