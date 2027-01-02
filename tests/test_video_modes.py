@@ -560,6 +560,96 @@ class TestVideoModes(unittest.TestCase):
                 self.assertEqual(cpu.reg_read(UC_ARM64_REG_X21), box << 4)
 
 
+class TestRawRing(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("unicorn"), "requires Unicorn")
+    def test_raw_a_ring_wrap_without_firmware(self):
+        """Run the linked pump and write callbacks over two non-contiguous AAV slots."""
+        import zlib
+        from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_ARM, UC_HOOK_CODE
+        from unicorn.arm64_const import (UC_ARM64_REG_PC, UC_ARM64_REG_SP,
+                                         UC_ARM64_REG_X0, UC_ARM64_REG_X1, UC_ARM64_REG_X2, UC_ARM64_REG_X30)
+        from src.raw_a.builder import CAVE_SIZE_RA_ONLY, RA10_META_BYTES, make_raw_a_v10_c
+        from src.raw_a.compiler import compile_and_link_c
+
+        for version, prof in RAW_FW_PROFILES.items():
+            calls = prof["external_calls"]
+            linked = compile_and_link_c(make_raw_a_v10_c(fw_ver_num=prof["fw_ver_num"]),
+                                        extern_syms=calls, cave_va=RAW_CAVE_BASE, cave_cap=CAVE_SIZE_RA_ONLY)
+            cpu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+            cpu.mem_map(0x01000000, 0x06000000)
+            cpu.mem_write(RAW_CAVE_BASE, linked["bytes"])
+            cpu.reg_write(UC_ARM64_REG_SP, 0x02800000)
+            base = RAW_BSS_BASE
+            slots = (0x100000000, 0x180000000)
+            record = 4096
+            cpu.mem_write(base, struct.pack("<I", RA5A_MAGIC))
+            cpu.mem_write(base + 0x20, struct.pack("<I", 1))  # writing
+            cpu.mem_write(base + 0x60, struct.pack("<3I", record - 128, record, 6))  # records per slot
+            cpu.mem_write(base + 0x78, struct.pack("<I", 12))  # ring capacity
+            cpu.mem_write(base + 0x88, struct.pack("<2Q", *slots))
+            cpu.mem_write(base + 0x160, struct.pack("<I", 11))  # ring head
+            cpu.mem_write(base + 0x178, struct.pack("<I", 9))  # tail: two pending records
+            cpu.mem_write(base + 0x168, struct.pack("<I", 6))  # six more in the ISR queue
+            for i in range(6):
+                cpu.mem_write(base + 0x198 + i * 16, struct.pack("<QII", 0x200000000, i + 1, 100 + i))
+
+            writes, copies, tails = [], [], []
+
+            def stub(uc, addr, _size, _data):
+                if addr not in calls.values():
+                    return
+                dst, src = uc.reg_read(UC_ARM64_REG_X0), uc.reg_read(UC_ARM64_REG_X1)
+                if addr == calls["fw_dmac_copy_sync"]:
+                    if src == base + RA10_META_BYTES:
+                        tails.append(bytes(uc.mem_read(src, 128)))
+                    else:
+                        copies.append(dst)
+                elif addr == calls["fw_fs_write_nondcf"]:
+                    writes.append((dst, src))
+                uc.reg_write(UC_ARM64_REG_X0, int(addr == calls["fw_dmac_copy_sync"]))
+                uc.reg_write(UC_ARM64_REG_PC, uc.reg_read(UC_ARM64_REG_X30))
+
+            cpu.hook_add(UC_HOOK_CODE, stub)
+
+            def invoke(name, written=0):
+                stop = 0x02000000
+                cpu.reg_write(UC_ARM64_REG_X30, stop)
+                cpu.reg_write(UC_ARM64_REG_X1, written)
+                cpu.reg_write(UC_ARM64_REG_X2, 0)  # callback error
+                cpu.emu_start(linked["symbols"][name], stop, count=100000)
+                self.assertEqual(cpu.reg_read(UC_ARM64_REG_PC), stop, version)
+
+            invoke("ra10_hook_recmvf_dmac_copy")
+            self.assertEqual(copies, [slots[1] + 5 * record] + [slots[0] + i * record for i in range(5)])
+            self.assertEqual(len(tails), 6)
+            for seq, tail in enumerate(tails, 1):
+                self.assertEqual(struct.unpack_from("<I", tail, 68)[0], seq)
+                for off in (0, 64):
+                    self.assertEqual(zlib.crc32(tail[off:off + 60]), struct.unpack_from("<I", tail, off + 60)[0])
+            for index, (addr, count) in enumerate(((slots[1] + 3 * record, 3), (slots[0], 4),
+                                                   (slots[0] + 4 * record, 1))):
+                self.assertEqual(len(writes), index + 1)
+                self.assertEqual(writes[index], (addr, count * record))
+                invoke("ra10_fs_write_cb", count * record)
+            self.assertEqual(len(writes), 3)
+            self.assertEqual(struct.unpack("<II", cpu.mem_read(base + 0x178, 8)), (17, 0))
+
+            # Restart idle to exercise lazy-open alignment before the packing guard.
+            # Both stride matches must prefer the second triple; range is [-1 MiB, 1 MiB).
+            limit = 1 << 20
+            for delta, expected in [(-limit - 1, 0), (-limit, -limit), (limit - 1, limit - 1), (limit, 0)]:
+                with self.subTest(version=version, delta=delta):
+                    cpu.mem_write(base, bytes(RA10_META_BYTES))
+                    cpu.mem_write(base, struct.pack("<I", RA5A_MAGIC))
+                    cpu.mem_write(base + 0x58, struct.pack("<I", 6144))
+                    cpu.mem_write(base + 0xc8, struct.pack("<10Q", *([slots[0]] * 10)))
+                    cpu.mem_write(base + 0x52c, struct.pack("<QI", slots[0] + 64, 6144))
+                    cpu.mem_write(base + 0x538, struct.pack("<QI", slots[0] + delta, 6144))
+                    invoke("ra10_hook_recmvf_dmac_copy")
+                    self.assertEqual(struct.unpack("<10Q", cpu.mem_read(base + 0xc8, 80)),
+                                     (slots[0] + expected,) * 10)
+
+
 @unittest.skipUnless(os.getenv("GFX_FIRMWARE_DIR") and importlib.util.find_spec("unicorn"),
                      "Set GFX_FIRMWARE_DIR and install Unicorn for offline replay")
 class TestFourFpsCoupledModules(unittest.TestCase):

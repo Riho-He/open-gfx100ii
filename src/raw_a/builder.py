@@ -350,10 +350,10 @@ __attribute__((noinline, minsize))
 static uint32_t crc32_buf(const uint8_t *data, uint32_t n) {{
     uint32_t crc = 0xFFFFFFFFU;
     #pragma clang loop unroll(disable)
-    for (uint32_t i = 0; i < n; ++i) {{
-        crc ^= (uint32_t)data[i];
+    while (n-- != 0U) {{
+        crc ^= *data++;
         #pragma clang loop unroll(disable)
-        for (uint32_t b = 0; b < 8U; ++b) {{
+        for (uint32_t b = 8U; b != 0U; --b) {{
             uint32_t mask = (uint32_t)-(int32_t)(crc & 1U);
             crc = (crc >> 1) ^ (0xEDB88320U & mask);
         }}
@@ -391,14 +391,18 @@ static void ra10_record_io_err(RawA5AMeta *st, int32_t err) {{
     __atomic_store_n(&st->io_fatal, 1U, __ATOMIC_RELEASE);
 }}
 
+/* Return both values in registers; the DMA path only needs the address. */
+typedef struct {{ uint64_t addr; uint32_t remaining; }} Ra10Slot;
+
 __attribute__((noinline, minsize))
-static uint64_t ra10_ring_slot_addr(const RawA5AMeta *st, uint32_t logical_idx, uint32_t *out_rem) {{
+static Ra10Slot ra10_ring_slot(const RawA5AMeta *st, uint32_t logical_idx) {{
     uint32_t fpa = st->frames_per_aav;
     uint32_t lidx = logical_idx % st->ring_cap;
     uint32_t sidx = lidx / fpa;
     uint32_t foff = lidx - sidx * fpa;
-    *out_rem = fpa - foff;
-    return st->aav_slot_addrs[sidx] + (uint64_t)foff * (uint64_t)st->frame_rec_bytes;
+    return (Ra10Slot){{
+        st->aav_slot_addrs[sidx] + (uint64_t)foff * st->frame_rec_bytes, fpa - foff
+    }};
 }}
 
 void ra10_fs_write_cb(uint32_t fd, uint32_t written, uint32_t err);
@@ -414,17 +418,16 @@ static void ra10_kick(RawA5AMeta *st, uint32_t from_cb) {{
         __atomic_store_n(&st->fs_inflight, 0U, __ATOMIC_RELEASE);
         return;
     }}
-    uint32_t slot_rem = 1U;
-    uint64_t buf_va = ra10_ring_slot_addr(st, rtail, &slot_rem);
+    Ra10Slot slot = ra10_ring_slot(st, rtail);
     uint32_t pending = rhead - rtail;
-    uint32_t batch = (pending < slot_rem) ? pending : slot_rem;
+    uint32_t batch = (pending < slot.remaining) ? pending : slot.remaining;
     if (batch > {RA10_MAX_BATCH_FRAMES}U) {{
         batch = {RA10_MAX_BATCH_FRAMES}U;
     }}
     st->fs_kick_tick = fw_tick_ms();
     st->reserved[2] = batch;
     int32_t rc = fw_fs_write_nondcf(
-        (const void *)(uintptr_t)buf_va,
+        (const void *)(uintptr_t)slot.addr,
         batch * st->frame_rec_bytes,
         st->raw_fd,
         (void *)ra10_fs_write_cb,
@@ -606,16 +609,15 @@ static void ra10_lazy_open(RawA5AMeta *st) {{
     }}
     uint32_t sb = st->stride_bytes;
     if (sb != 0U && st->align_addrs[0] != 0ULL) {{
-        const uint32_t *r = st->reserved;
-        uint64_t hw_a = (r[10] == sb) ? (((uint64_t)r[9] << 32) | (uint64_t)r[8])
-                      : (r[7]  == sb) ? (((uint64_t)r[6] << 32) | (uint64_t)r[5])
-                                      : 0ULL;
+        /* Two (low, high, stride) triples. Prefer the second on a tie. */
+        const uint32_t *r = st->reserved + (st->reserved[10] == sb ? 8 : 5);
+        uint64_t hw_a = (r[2] == sb) ? ((uint64_t)r[1] << 32) | r[0] : 0ULL;
         if (hw_a != 0ULL && hw_a != st->align_addrs[0]) {{
-            int64_t delta = (int64_t)hw_a - (int64_t)st->align_addrs[0];
-            if ((uint64_t)(delta + 0x100000LL) < 0x200000ULL) {{
+            uint64_t delta = hw_a - st->align_addrs[0];
+            if (delta + 0x100000ULL < 0x200000ULL) {{
                 #pragma clang loop unroll(disable)
                 for (uint32_t i = 0; i < 10U; ++i) {{
-                    st->align_addrs[i] = (uint64_t)((int64_t)st->align_addrs[i] + delta);
+                    st->align_addrs[i] += delta;
                 }}
                 st->reserved[12] = (uint32_t)delta;
             }}
@@ -747,8 +749,7 @@ static void ra10_dmac_enqueue_frame(RawA5AMeta *st, const IsrFrameEntry *fe) {{
     Ra10Tail128 *tail = (Ra10Tail128 *)(st + 1);
     Ra5fFooter64 *ft = &tail->ft;
 
-    uint32_t dummy_rem = 0U;
-    uint64_t rec_va = ra10_ring_slot_addr(st, rhead, &dummy_rem);
+    uint64_t rec_va = ra10_ring_slot(st, rhead).addr;
     uint32_t clen = st->copy_len;
     uint32_t t0 = fw_tick_ms();
     if (st->frames_dmac_ok == 0U) st->last_frame_tick_ms = t0;
@@ -796,7 +797,7 @@ dmac_err:
     __atomic_store_n(&st->ring_head, rhead + 1U, __ATOMIC_RELEASE);
 }}
 
-__attribute__((noinline, minsize))
+__attribute__((minsize))
 static void ra10_pump(RawA5AMeta *st) {{
     st->pump_calls++;
     if (st->stream_state == 0U) {{
