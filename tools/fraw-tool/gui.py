@@ -99,7 +99,8 @@ def _png_chunk(tag: bytes, data: bytes) -> bytes:
     return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
 
 
-def ppm16_to_png_bytes(ppm_bytes: bytes, max_width: int = 560) -> bytes:
+def ppm16_to_png_bytes(ppm_bytes: bytes, max_width: int = 560, *,
+                       neutral_q16: Optional[List[int]] = None) -> bytes:
     """Convert 16-bit big-endian P6 PPM from `fraw-tool preview` into a downscaled sRGB PNG (stdlib only)."""
     if not ppm_bytes.startswith(b"P6"):
         raise ValueError("Not a P6 PPM image")
@@ -137,7 +138,14 @@ def ppm16_to_png_bytes(ppm_bytes: bytes, max_width: int = 560) -> bytes:
     out_w = (w + step - 1) // step
     out_h = (h + step - 1) // step
 
-    lut_r, lut_g, lut_b = _LUT_R, _LUT_G, _LUT_B
+    if neutral_q16 is None:
+        # Older converters do not report white balance.
+        lut_r, lut_g, lut_b = _LUT_R, _LUT_G, _LUT_B
+    else:
+        if len(neutral_q16) != 3 or any(v <= 0 for v in neutral_q16):
+            raise ValueError("Invalid preview white balance")
+        # DNG AsShotNeutral is the neutral colour, not a multiplier.
+        lut_r, lut_g, lut_b = (_build_channel_lut(neutral_q16[1] / v) for v in neutral_q16)
     raw_rows = bytearray(out_h * (1 + out_w * 3))
     out_pos = 0
     pix_step = step * 3 * bytes_per_sample
@@ -462,7 +470,7 @@ def create_gui_handler(
     state_lock = threading.Lock()
     jobs: Dict[str, Dict[str, Any]] = {}
     job_procs: Dict[str, Optional[subprocess.Popen[str]]] = {}
-    preview_cache: Dict[Tuple[str, int], bytes] = {}
+    preview_cache: Dict[Tuple[str, int, str, int, int, int, int], bytes] = {}
     compile_state: Dict[str, Any] = {"running": False, "ok": None, "log": ""}
 
     def _run_batch_job(job_id: str) -> None:
@@ -731,16 +739,20 @@ def create_gui_handler(
             if parsed.path == "/api/preview":
                 qs = urllib.parse.parse_qs(parsed.query)
                 clip_s = (qs.get("path") or [""])[0].strip()
-                frame_idx = int((qs.get("frame") or ["0"])[0])
+                wb = (qs.get("wb") or ["camera"])[0]
+                try:
+                    frame_idx = int((qs.get("frame") or ["0"])[0])
+                    start = int((qs.get("start_frame") or ["0"])[0])
+                    if min(frame_idx, start) < 0 or wb not in ("camera", "auto", "daylight", "d65", "tungsten"):
+                        raise ValueError
+                except ValueError:
+                    self._send_json(400, {"error": "Invalid preview frame or white balance"})
+                    return
                 if not clip_s:
                     self._send_json(400, {"error": "Missing clip path"})
                     return
                 with state_lock:
                     fbin = bin_box[0]
-                    cached = preview_cache.get((clip_s, frame_idx))
-                if cached is not None:
-                    self._send_bytes(200, cached, "image/png")
-                    return
                 if fbin is None or not fbin.is_file():
                     self._send_json(400, {"error": "fraw-tool not compiled"})
                     return
@@ -749,10 +761,18 @@ def create_gui_handler(
                     self._send_json(404, {"error": "Clip not found"})
                     return
                 try:
+                    stat = clip_p.stat()
+                    key = (clip_s, frame_idx, wb, start, stat.st_size, stat.st_mtime_ns, fbin.stat().st_mtime_ns)
+                    with state_lock:
+                        cached = preview_cache.get(key)
+                    if cached is not None:
+                        self._send_bytes(200, cached, "image/png")
+                        return
                     with tempfile.TemporaryDirectory(prefix="fraw_prev_") as td:
                         ppm_p = Path(td) / "prev.ppm"
                         proc = subprocess.run(
-                            [str(fbin), "preview", str(clip_p), "--frame", str(frame_idx), "-o", str(ppm_p)],
+                            [str(fbin), "preview", str(clip_p), "--frame", str(frame_idx),
+                             "--wb-info", wb, "--start-frame", str(start), "-o", str(ppm_p)],
                             capture_output=True,
                             text=True,
                             timeout=30,
@@ -760,11 +780,12 @@ def create_gui_handler(
                         if proc.returncode != 0 or not ppm_p.is_file():
                             self._send_json(400, {"error": (proc.stderr or proc.stdout).strip() or "preview failed"})
                             return
-                        png = ppm16_to_png_bytes(ppm_p.read_bytes(), max_width=560)
+                        neutral = json.loads(proc.stdout).get("wb_neutral_q16")
+                        png = ppm16_to_png_bytes(ppm_p.read_bytes(), max_width=560, neutral_q16=neutral)
                     with state_lock:
                         if len(preview_cache) > 48:
                             preview_cache.clear()
-                        preview_cache[(clip_s, frame_idx)] = png
+                        preview_cache[key] = png
                     self._send_bytes(200, png, "image/png")
                 except Exception as exc:
                     self._send_json(500, {"error": str(exc)})

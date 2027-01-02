@@ -5,6 +5,17 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::SystemTime;
 
+fn seal(f: &mut [u8; 64], bad: bool) {
+    let mut crc = !0u32;
+    for &v in &f[..60] {
+        crc ^= u32::from(v);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xedb88320 * (crc & 1));
+        }
+    }
+    f[60..].copy_from_slice(&(!crc ^ bad as u32).to_le_bytes());
+}
+
 fn record(seq: u32, level: u16, bad: bool) -> Vec<u8> {
     let pair = [
         level as u8,
@@ -24,14 +35,7 @@ fn record(seq: u32, level: u16, bad: bool) -> Vec<u8> {
     ] {
         f[offset..offset + 4].copy_from_slice(&v.to_le_bytes());
     }
-    let mut crc = !0u32;
-    for &v in &f[..60] {
-        crc ^= u32::from(v);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (0xedb88320 * (crc & 1));
-        }
-    }
-    f[60..].copy_from_slice(&(!crc ^ bad as u32).to_le_bytes());
+    seal(&mut f, bad);
     raw.extend(f);
     raw
 }
@@ -75,6 +79,107 @@ impl Fixture {
         fs::read(self.0.join(out).join(format!("frame_{seq:06}.dng"))).unwrap()
     }
 }
+
+fn wb_clip() -> Fixture {
+    let f = Fixture::new(&[]);
+    let mut clip = Vec::new();
+    // The first and fourth frames have invalid camera metadata.
+    for (seq, red, bad) in [
+        (1, 600u16, true),
+        (2, 600, false),
+        (3, 400, false),
+        (4, 600, true),
+    ] {
+        let mut frame = record(seq, 512, false);
+        if seq == 2 {
+            // Auto WB samples this first selected frame, not the displayed
+            // grey frame. Red is 384 DN (half green after subtracting black).
+            for rows in frame[..64 * 48 * 3 / 2].chunks_exact_mut(2 * 96) {
+                for pair in rows[..96].chunks_exact_mut(3) {
+                    pair.copy_from_slice(&[0x80, 0x01, 0x20]);
+                }
+            }
+        }
+        let mut ext = [0u8; 64];
+        ext[..4].copy_from_slice(b"RM6E");
+        for (i, value) in [1, 1, 300, red, 600].into_iter().enumerate() {
+            ext[4 + i * 2..6 + i * 2].copy_from_slice(&value.to_le_bytes());
+        }
+        seal(&mut ext, bad);
+        let split = frame.len() - 64;
+        clip.extend_from_slice(&frame[..split]);
+        clip.extend_from_slice(&ext);
+        clip.extend_from_slice(&frame[split..]);
+    }
+    fs::write(f.0.join("input.frw"), clip).unwrap();
+    f
+}
+
+fn neutral(dng: &[u8]) -> [u32; 3] {
+    let u16_at = |i: usize| u16::from_le_bytes(dng[i..i + 2].try_into().unwrap());
+    let u32_at = |i: usize| u32::from_le_bytes(dng[i..i + 4].try_into().unwrap());
+    let ifd = u32_at(4) as usize;
+    for i in 0..usize::from(u16_at(ifd)) {
+        let tag = ifd + 2 + 12 * i;
+        if u16_at(tag) == 50728 {
+            assert_eq!((u16_at(tag + 2), u32_at(tag + 4)), (5, 3));
+            let offset = u32_at(tag + 8) as usize;
+            return [0, 8, 16].map(|i| {
+                assert_eq!(u32_at(offset + i + 4), 65536);
+                u32_at(offset + i)
+            });
+        }
+    }
+    panic!("missing AsShotNeutral");
+}
+
+#[test]
+fn preview_reports_export_neutral_without_baking_it_into_pixels() {
+    let f = wb_clip();
+    let mut reference = None;
+    for (i, (start, frame, mode)) in [
+        (0, 2, "camera"), // no camera metadata on the first exported frame
+        (1, 2, "camera"), // use the current frame's metadata
+        (1, 3, "camera"), // fall back to the first selected frame
+        (1, 3, "auto"),
+        (1, 3, "tungsten"),
+        (0, 2, "d65"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let out = format!("export{i}");
+        f.ok(&out, &["--wb", mode, "--start-frame", &start.to_string()]);
+        let expected = neutral(&f.frame(&out, frame + 1));
+        if mode == "auto" {
+            assert_eq!(expected, [32768, 65536, 65536]);
+        }
+        let path = f.0.join(format!("{i}.ppm"));
+        let r = Command::new(env!("CARGO_BIN_EXE_fraw-tool"))
+            .current_dir(&f.0)
+            .args([
+                "preview",
+                "input.frw",
+                "--frame",
+                &frame.to_string(),
+                "--wb-info",
+                mode,
+                "--start-frame",
+                &start.to_string(),
+                "-o",
+            ])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(r.status.success(), "{r:?}");
+        let j = String::from_utf8(r.stdout).unwrap().replace(' ', "");
+        let field = format!("\"wb_neutral_q16\":{:?}", expected).replace(' ', "");
+        assert!(j.contains(&field), "{j}");
+        let ppm = fs::read(path).unwrap();
+        assert_eq!(reference.get_or_insert_with(|| ppm.clone()), &ppm);
+    }
+}
+
 #[test]
 fn windows_end_at_missing_or_invalid_records() {
     let reference = Fixture::new(&[(1, 512, false)]);
